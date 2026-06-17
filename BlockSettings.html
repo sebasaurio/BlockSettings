@@ -288,7 +288,7 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span v-if="showDefaults && defaultParams" class="bsg-diff-summary"
               :title="'Valores que difieren del default'">
-              {{ modifiedCount }} / {{ tableRows.length }} modificados · {{ modifiedPercent }}%
+              {{ modifiedCount }} / {{ filteredTableRows.length }} modificados · {{ modifiedPercent }}%
             </span>
             <button class="bsg-toggle-btn" :class="{active: showDefaults}"
               @click="showDefaults = !showDefaults"
@@ -307,6 +307,28 @@
             </button>
           </div>
         </div>
+        <!-- Filtros de tabla: busqueda libre + solo modificados (cuando Comparar esta activo) -->
+        <div class="bsg-table-filters">
+          <input class="bsg-table-search" v-model="tableFilter" type="search"
+            placeholder="🔍 Filtrar por indicador o parámetro..."
+            aria-label="Filtrar filas de la tabla" />
+          <button v-if="showDefaults && defaultParams"
+            class="bsg-toggle-btn bsg-toggle-sm" :class="{active: showOnlyModified}"
+            @click="showOnlyModified = !showOnlyModified"
+            title="Mostrar solo los parametros cuyo valor cambia respecto al default"
+            aria-label="Mostrar solo modificados">
+            <span aria-hidden="true">{{ showOnlyModified ? '◉' : '◌' }}</span>
+            Solo modificados
+          </button>
+          <button v-if="tableFilter || showOnlyModified"
+            class="bsg-clear-filters" @click="clearTableFilters"
+            title="Limpiar todos los filtros" aria-label="Limpiar filtros">
+            ✕ Limpiar
+          </button>
+          <span class="bsg-row-count" :title="'Filas mostradas / total'">
+            {{ filteredTableRows.length }} / {{ tableRows.length }}
+          </span>
+        </div>
         <div class="bsg-results-wrap" style="padding:0 0 4px">
           <table class="bsg-ranges">
             <thead>
@@ -322,7 +344,13 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, i) in tableRows" :key="i"
+              <tr v-if="filteredTableRows.length === 0">
+                <td :colspan="showDefaults ? 8 : 6" class="bsg-empty-filter">
+                  Sin filas que coincidan con «{{ tableFilter }}»
+                  <span v-if="showOnlyModified"> · solo modificados</span>
+                </td>
+              </tr>
+              <tr v-for="(row, i) in filteredTableRows" :key="i"
                 :class="{'group-start': row._isGroupStart}">
                 <td><span class="bsg-ind-name">{{ row.ind }}</span></td>
                 <td><span class="bsg-param-name">{{ row.param }}</span></td>
@@ -1019,6 +1047,8 @@ function bsgInit() {
       const defaultParams = ref(null);  // {blockKey: {paramKey: {min,max,step}}}
       const symSearch   = ref('');
       const symGridRef  = ref(null);
+      const tableFilter   = ref('');      // texto libre para filtrar la tabla
+      const showOnlyModified = ref(false); // cuando showDefaults=true, filtra a solo modificados
 
       const categoryKeys    = computed(() => Object.keys(SYMBOL_LIST));
       const tfMins          = computed(() => TF_OPTIONS.find(t=>t.label===tfLabel.value)?.mins??15);
@@ -1052,16 +1082,14 @@ function bsgInit() {
       });
 
       // ── Contador de modificados ──
+      // Cuenta sobre filteredTableRows para que el badge refleje lo que el usuario ve
+      // (consistente con "X / Y modificados" cuando hay filtros activos).
       const modifiedCount = computed(() => {
         if (!showDefaults.value) return 0;
-        return tableRows.value.filter(row => {
-          const minChg = row.defMin !== null && String(row.defMin) !== String(row.min);
-          const maxChg = row.defMax !== null && String(row.defMax) !== String(row.max);
-          return minChg || maxChg;
-        }).length;
+        return filteredTableRows.value.filter(isRowModified).length;
       });
       const modifiedPercent = computed(() =>
-        tableRows.value.length ? Math.round(modifiedCount.value / tableRows.value.length * 100) : 0
+        filteredTableRows.value.length ? Math.round(modifiedCount.value / filteredTableRows.value.length * 100) : 0
       );
 
       // ── Bloque "qué se calibró" ──
@@ -1146,6 +1174,31 @@ function bsgInit() {
         return rows;
       });
 
+      // Tabla filtrada — aplica busqueda libre y "solo modificados" sobre tableRows.
+      // El parcheo (.sqb) sigue usando buildPatchList directo, no se ve afectado.
+      const filteredTableRows = computed(() => {
+        const q = tableFilter.value.trim().toLowerCase();
+        const onlyMod = showOnlyModified.value;
+        if (!q && !onlyMod) return tableRows.value;
+        return tableRows.value.filter(r => {
+          if (onlyMod) {
+            const minChg = r.defMin !== null && String(r.defMin) !== String(r.min);
+            const maxChg = r.defMax !== null && String(r.defMax) !== String(r.max);
+            if (!minChg && !maxChg) return false;
+          }
+          if (q && !(`${r.ind}`.toLowerCase().includes(q) || `${r.param}`.toLowerCase().includes(q))) {
+            return false;
+          }
+          return true;
+        });
+      });
+
+      function isRowModified(row) {
+        const minChg = row.defMin !== null && String(row.defMin) !== String(row.min);
+        const maxChg = row.defMax !== null && String(row.defMax) !== String(row.max);
+        return minChg || maxChg;
+      }
+
       function toggleTheme() {
         theme.value = theme.value==='light'?'dark':'light';
         document.documentElement.setAttribute('data-theme',theme.value);
@@ -1217,10 +1270,11 @@ function bsgInit() {
       }
 
       // ── Export CSV / JSON ──
+      // Exporta filteredTableRows — el usuario espera obtener lo que ve en pantalla.
       function buildCsv() {
         const headers = ['indicator','param','min','max','step','def_min','def_max','blocks_count'];
         const lines = [headers.join(',')];
-        tableRows.value.forEach(r => {
+        filteredTableRows.value.forEach(r => {
           const cells = [
             r.ind, r.param, r.min, r.max, r.step,
             r.defMin ?? '', r.defMax ?? '',
@@ -1232,6 +1286,12 @@ function bsgInit() {
           lines.push(cells.join(','));
         });
         return lines.join('\n');
+      }
+
+      // ── Limpiar filtros de tabla ──
+      function clearTableFilters() {
+        tableFilter.value = '';
+        showOnlyModified.value = false;
       }
       async function copyToClipboard(text) {
         try {
@@ -1249,8 +1309,9 @@ function bsgInit() {
       }
       async function exportCSV() {
         const csv = buildCsv();
+        const n = filteredTableRows.value.length;
         const ok = await copyToClipboard(csv);
-        if (ok) toast(`Tabla copiada al portapapeles (${tableRows.value.length} filas CSV)`, 'success');
+        if (ok) toast(`Tabla copiada al portapapeles (${n} filas CSV)`, 'success');
         else    toast('No se pudo copiar — revisa los permisos del navegador', 'error');
       }
       async function exportJSON() {
@@ -1268,7 +1329,7 @@ function bsgInit() {
           annualVol: assetInfo.value.annualVol,
           dailyVol: assetInfo.value.dailyVol,
           volRegime: assetInfo.value.volRegime?.regime || null,
-          parameters: tableRows.value.map(r => ({
+          parameters: filteredTableRows.value.map(r => ({
             indicator: r.ind, param: r.param,
             min: r.min, max: r.max, step: r.step,
             defMin: r.defMin, defMax: r.defMax, defStep: r.defStep,
@@ -1400,13 +1461,14 @@ function bsgInit() {
       return {
         theme,activeCat,selectedSym,tfLabel,histInterval,histRange,strategyMode,activeKit,
         showDefaults,state,assetInfo,ranges,errMsg,defaultParams,symSearch,symGridRef,
+        tableFilter,showOnlyModified,filteredTableRows,
         categoryKeys,tfMins,tableRows,uniqueIndicators,SYMBOL_LIST,TF_OPTIONS,
         strategyModeList,kitList,currentStrategy,currentKit,fmtDefVal,SENTINEL_VALS,
         filteredSymbols,recommendedTFs,modifiedCount,modifiedPercent,whatBlock,
         toggleTheme,setTf,setHistInterval,setHistRange,setStrategyMode,setKit,
         selectSymbol,analyze,download,downloadDefault,
         useRecommended,quickStart,toast,updateScrollShadow,exportCSV,exportJSON,
-        getBarMetrics,barStyle,barDefStyle,
+        getBarMetrics,barStyle,barDefStyle,clearTableFilters,isRowModified,
       };
     }
   }).mount('#bsg-app');
