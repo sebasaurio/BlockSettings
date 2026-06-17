@@ -603,31 +603,227 @@ const STRATEGY_MODES = {
   position: { key:'position', label:'Position',    mult:3.0, suggestedTF:'W1+',    icon:'🏔' },
 };
 
-// ── INDICATOR KITS ─────────────────────────────────────────────────────────
-// Cada kit filtra los bloques a parchear. Si está activo, solo se incluyen
-// las patches cuyos indicadores pertenezcan al kit.
-const KITS = {
-  trend: {
-    key:'trend', label:'Trend Following', icon:'📈',
-    indicators:['ADX','ATR','SMA','EMA','TEMA','SuperTrend','Ichimoku','ParabolicSAR','Aroon','Vortex','HullMovingAverage','LinearRegression','LWMA','SMMA'],
-    desc:'ADX, ATR, MAs, SuperTrend, Ichimoku, ParabolicSAR'
+// ── INDICATORS (tabla declarativa) ────────────────────────────────────────
+// Cada indicador declara: label canónico, lista de blocks SQX, kit(s) al que
+// pertenece, y params. Cada param tiene un range spec que puede ser:
+//   - 'cci.period'  → path al objeto {min,max,step} en computeRanges()
+//   - (r) => ({...}) → función que computa el range desde r (caso especial)
+//
+// Para agregar un indicador nuevo, basta con agregar una entrada aquí.
+// `buildPatchList()` itera esta tabla y produce la lista de patches.
+const INDICATORS = {
+  cci: {
+    label: 'CCI',
+    blocks: ['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'],
+    kit: ['trend', 'reversion'],
+    params: {
+      '#Period#': { range: 'cci.period' },
+      '#Level#':  { blocks: ['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],
+                    range: (r) => ({ min: -r.cci.level.max, max: r.cci.level.max, step: r.cci.level.step }) },
+    },
   },
-  reversion: {
-    key:'reversion', label:'Mean Reversion', icon:'🔄',
-    indicators:['CCI','RSI','Stochastic','BollingerBands','WilliamsPR','DeMarker','ROC','Momentum','KeltnerChannel','LaguerreRSI','SchaffTrendCycle','SRPercentRank'],
-    desc:'CCI, RSI, Stoch, BB, Williams%, DeMarker, ROC, KC'
+  rsi: {
+    label: 'RSI',
+    blocks: ['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'],
+    kit: ['trend', 'reversion'],
+    params: { '#Period#': { range: 'rsi.period' } },
   },
-  breakout: {
-    key:'breakout', label:'Breakout', icon:'🚀',
-    indicators:['BollingerBands','ATR','KeltnerChannel','VWAP','AnchoredVWAP','StdDev','UlcerIndex','DonchianChannel'],
-    desc:'BB, ATR, KC, VWAP, AnchoredVWAP, StdDev'
+  stoch: {
+    label: 'Stochastic',
+    blocks: ['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'],
+    kit: ['reversion'],
+    params: {
+      '#KPeriod#': { range: 'stoch.kPeriod' },
+      '#DPeriod#': { range: 'stoch.dPeriod' },
+      '#Slowing#': { range: 'stoch.slowing' },
+    },
   },
-  volatility: {
-    key:'volatility', label:'Volatility', icon:'〰',
-    indicators:['ATR','BollingerBands','KeltnerChannel','StdDev','AnchoredVWAP','UlcerIndex','MTATR','WaveTrend','QQE'],
-    desc:'ATR, BB, KC, StdDev, AnchoredVWAP, WaveTrend, QQE'
+  macd: {
+    label: 'MACD',
+    blocks: ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'],
+    kit: ['trend'],
+    params: {
+      '#Fast#':   { range: 'macd.fast' },
+      '#Slow#':   { range: 'macd.slow' },
+      '#Smooth#': { range: 'macd.smooth' },
+    },
+  },
+  bb: {
+    label: 'BollingerBands',
+    blocks: ['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'],
+    kit: ['trend', 'reversion', 'breakout', 'volatility'],
+    params: {
+      '#Period#':    { range: 'bb.period' },
+      '#Deviation#': { range: 'bb.deviation' },
+    },
+  },
+  atr: {
+    label: 'ATR',
+    blocks: ['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'],
+    kit: ['trend', 'breakout', 'volatility'],
+    params: { '#Period#': { range: 'atr.period' } },
+  },
+  ma: {
+    label: 'Moving Averages',
+    blocks: ['Indicators.SMA','Indicators.EMA','Indicators.TEMA'],
+    kit: ['trend'],
+    params: { '#Period#': { range: 'ma.period' } },
+  },
+  adx: {
+    label: 'ADX',
+    blocks: ['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'],
+    kit: ['trend'],
+    params: { '#Period#': { range: 'adx.period' } },
+  },
+  vwap: {
+    label: 'VWAP',
+    blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'],
+    kit: ['breakout'],
+    params: { '#VWAPPeriod#': { range: 'vwap.period' } },
+  },
+  avwap: {
+    label: 'AnchoredVWAP',
+    blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'],
+    kit: ['breakout', 'volatility'],
+    params: { '#StdDevMult#': { range: 'avwap.stdDev' } },
+  },
+  psar: {
+    label: 'ParabolicSAR',
+    blocks: ['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'],
+    kit: ['trend'],
+    params: {
+      '#Step#':    { range: 'psar.step' },
+      '#Maximum#': { range: 'psar.maximum' },
+    },
+  },
+  generic: {
+    // DeMarker, GannHiLo, ROC, WilliamsPR, Reflex, UlcerIndex, BearsPower,
+    // BullsPower, Momentum, StdDev, Vortex, Aroon — todos comparten #Period#
+    label: 'Generic Oscillators',
+    blocks: ['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],
+    kit: ['reversion', 'breakout', 'volatility'],
+    params: { '#Period#': { range: 'generic.period' } },
+  },
+  maAdvanced: {
+    // LinearRegression, LWMA, SMMA, HullMovingAverage — periodo tipo MA
+    label: 'MA Advanced',
+    blocks: ['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],
+    kit: ['trend'],
+    params: { '#Period#': { range: 'ma.period' } },
+  },
+  osma: {
+    label: 'OSMA',
+    blocks: ['Indicators.OSMA'],
+    kit: ['trend'],
+    params: {
+      '#FastEMA#':     { range: 'macd.fast' },
+      '#SlowEMA#':     { range: 'macd.slow' },
+      '#SignalPeriod#': { range: 'macd.smooth' },
+    },
+  },
+  qqe: {
+    label: 'QQE',
+    blocks: ['Indicators.QQE'],
+    kit: ['volatility'],
+    params: { '#RSIPeriod#': { range: 'rsi.period' } },
+  },
+  supertrend: {
+    label: 'SuperTrend',
+    blocks: ['Indicators.SuperTrend'],
+    kit: ['trend'],
+    params: { '#ATRPeriod#': { range: 'atr.period' } },
+  },
+  kc: {
+    label: 'KeltnerChannel',
+    blocks: ['Indicators.KeltnerChannel'],
+    kit: ['reversion', 'breakout', 'volatility'],
+    params: {
+      '#Period#':    { range: 'atr.period' },
+      '#Deviation#': { range: 'bb.deviation' },
+    },
+  },
+  wavetrend: {
+    label: 'WaveTrend',
+    blocks: ['Indicators.WaveTrend'],
+    kit: ['volatility'],
+    params: {
+      '#ChannelLength#': { range: 'wavetrend.channel' },
+      '#AverageLength#': { range: 'wavetrend.average' },
+    },
+  },
+  ichimoku: {
+    label: 'Ichimoku',
+    blocks: ['Indicators.Ichimoku'],
+    kit: ['trend'],
+    params: {
+      '#TenkanPeriod#': { range: 'ichimoku.tenkan' },
+      '#KijunPeriod#':  { range: 'ichimoku.kijun' },
+      '#SenkouPeriod#': { range: 'ichimoku.senkou' },
+    },
+  },
+  kama: {
+    label: 'KAMA',
+    blocks: ['Indicators.KAMA'],
+    kit: ['trend'],
+    params: {
+      '#ERPeriod#':    { range: 'kama.er' },
+      '#ShortPeriod#': { range: 'kama.short' },
+      '#LongPeriod#':  { range: 'kama.long' },
+    },
+  },
+  stc: {
+    label: 'SchaffTrendCycle',
+    blocks: ['Indicators.SchaffTrendCycle'],
+    kit: ['reversion'],
+    params: {
+      '#StochPeriod#': { range: 'stc.stoch' },
+      '#FastPeriod#':  { range: 'stc.fast' },
+      '#SlowPeriod#':  { range: 'stc.slow' },
+    },
+  },
+  laguerre: {
+    label: 'LaguerreRSI',
+    blocks: ['Indicators.LaguerreRSI'],
+    kit: ['reversion'],
+    params: { '#Gamma#': { range: 'laguerre.gamma' } },
+  },
+  srpercentrank: {
+    label: 'SRPercentRank',
+    blocks: ['Indicators.SRPercentRank'],
+    kit: ['reversion'],
+    params: {
+      '#Length#':    { range: 'generic.period' },
+      '#ATRPeriod#': { range: 'atr.period' },
+    },
   },
 };
+
+// ── INDICATOR KITS ─────────────────────────────────────────────────────────
+// Metadata pura. El filtrado real usa INDICATORS[i].kit.includes(kitKey).
+// indicatorsKeys se deriva automáticamente.
+const KITS = {
+  trend: {
+    key: 'trend', label: 'Trend Following', icon: '📈',
+    desc: 'ADX, ATR, MAs, SuperTrend, Ichimoku, ParabolicSAR',
+  },
+  reversion: {
+    key: 'reversion', label: 'Mean Reversion', icon: '🔄',
+    desc: 'CCI, RSI, Stoch, BB, Williams%, DeMarker, ROC, KC',
+  },
+  breakout: {
+    key: 'breakout', label: 'Breakout', icon: '🚀',
+    desc: 'BB, ATR, KC, VWAP, AnchoredVWAP, StdDev',
+  },
+  volatility: {
+    key: 'volatility', label: 'Volatility', icon: '〰',
+    desc: 'ATR, BB, KC, StdDev, AnchoredVWAP, WaveTrend, QQE',
+  },
+};
+
+// Auto-derivar la lista de indicator keys por kit
+Object.values(KITS).forEach(kit => {
+  kit.indicatorKeys = Object.keys(INDICATORS).filter(k => INDICATORS[k].kit?.includes(kit.key));
+});
 
 const TYPE_NAMES = {
   forex_major:'Forex Major',forex_minor:'Forex Minor',index:'Índice / Futuro',
@@ -809,88 +1005,37 @@ function computeRanges(tfMins, assetType, dailyVol, strategyMult=1.0) {
 }
 
 // ── PATCH LIST ─────────────────────────────────────────────────────────────
-function buildPatchList(r, kitFilter=null) {
-  const CCI_ALL  =['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'];
-  const RSI_ALL  =['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'];
-  const STOCH_ALL=['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'];
-  const MACD_ALL =['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'];
-  const BB_ALL   =['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'];
-  const ATR_ALL  =['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'];
-  const MA_ALL   =['Indicators.SMA','Indicators.EMA','Indicators.TEMA'];
-  const ADX_ALL  =['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'];
-  const VWAP_ALL =['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'];
-  const AVWAP_ALL=['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'];
-  const PSAR_ALL =['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'];
-  const all = [
-    {blocks:CCI_ALL,   param:'#Period#',    range:r.cci.period},
-    {blocks:['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],param:'#Level#',range:{min:-r.cci.level.max,max:r.cci.level.max,step:r.cci.level.step}},
-    {blocks:RSI_ALL,   param:'#Period#',    range:r.rsi.period},
-    {blocks:STOCH_ALL, param:'#KPeriod#',   range:r.stoch.kPeriod},
-    {blocks:STOCH_ALL, param:'#DPeriod#',   range:r.stoch.dPeriod},
-    {blocks:STOCH_ALL, param:'#Slowing#',   range:r.stoch.slowing},
-    {blocks:MACD_ALL,  param:'#Fast#',      range:r.macd.fast},
-    {blocks:MACD_ALL,  param:'#Slow#',      range:r.macd.slow},
-    {blocks:MACD_ALL,  param:'#Smooth#',    range:r.macd.smooth},
-    {blocks:BB_ALL,    param:'#Period#',    range:r.bb.period},
-    {blocks:BB_ALL,    param:'#Deviation#', range:r.bb.deviation},
-    {blocks:ATR_ALL,   param:'#Period#',    range:r.atr.period},
-    {blocks:MA_ALL,    param:'#Period#',    range:r.ma.period},
-    {blocks:ADX_ALL,   param:'#Period#',    range:r.adx.period},
-    {blocks:VWAP_ALL,  param:'#VWAPPeriod#',range:r.vwap.period},
-    {blocks:AVWAP_ALL, param:'#StdDevMult#',range:r.avwap.stdDev},
-    {blocks:PSAR_ALL,  param:'#Step#',      range:r.psar.step},
-    {blocks:PSAR_ALL,  param:'#Maximum#',   range:r.psar.maximum},
-    {blocks:['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],param:'#Period#',range:r.generic.period},
-    {blocks:['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],param:'#Period#',range:r.ma.period},
-    {blocks:['Indicators.OSMA'],param:'#FastEMA#',     range:r.macd.fast},
-    {blocks:['Indicators.OSMA'],param:'#SlowEMA#',     range:r.macd.slow},
-    {blocks:['Indicators.OSMA'],param:'#SignalPeriod#',range:r.macd.smooth},
-    {blocks:['Indicators.QQE'],        param:'#RSIPeriod#',   range:r.rsi.period},
-    {blocks:['Indicators.SuperTrend'], param:'#ATRPeriod#',   range:r.atr.period},
-    {blocks:['Indicators.KeltnerChannel'],param:'#Period#',   range:r.atr.period},
-    {blocks:['Indicators.KeltnerChannel'],param:'#Deviation#',range:r.bb.deviation},
-    {blocks:['Indicators.WaveTrend'],  param:'#ChannelLength#',range:r.wavetrend.channel},
-    {blocks:['Indicators.WaveTrend'],  param:'#AverageLength#',range:r.wavetrend.average},
-    {blocks:['Indicators.Ichimoku'],   param:'#TenkanPeriod#',range:r.ichimoku.tenkan},
-    {blocks:['Indicators.Ichimoku'],   param:'#KijunPeriod#', range:r.ichimoku.kijun},
-    {blocks:['Indicators.Ichimoku'],   param:'#SenkouPeriod#',range:r.ichimoku.senkou},
-    {blocks:['Indicators.KAMA'],       param:'#ERPeriod#',    range:r.kama.er},
-    {blocks:['Indicators.KAMA'],       param:'#ShortPeriod#', range:r.kama.short},
-    {blocks:['Indicators.KAMA'],       param:'#LongPeriod#',  range:r.kama.long},
-    {blocks:['Indicators.SchaffTrendCycle'],param:'#StochPeriod#',range:r.stc.stoch},
-    {blocks:['Indicators.SchaffTrendCycle'],param:'#FastPeriod#', range:r.stc.fast},
-    {blocks:['Indicators.SchaffTrendCycle'],param:'#SlowPeriod#', range:r.stc.slow},
-    {blocks:['Indicators.LaguerreRSI'],param:'#Gamma#',       range:r.laguerre.gamma},
-    {blocks:['Indicators.SRPercentRank'],param:'#Length#',    range:r.generic.period},
-    {blocks:['Indicators.SRPercentRank'],param:'#ATRPeriod#', range:r.atr.period},
-  ];
-  if (!kitFilter) return all;
-  return all.filter(p => patchMatchesKit(p, kitFilter));
+// Resuelve un range spec contra el objeto r producido por computeRanges().
+// Spec puede ser:
+//   - 'cci.period'                  → path dot-separated al objeto {min,max,step}
+//   - (r) => ({min:..., max:..., step:...})  → función pura
+function resolveRange(spec, r) {
+  if (typeof spec === 'string') {
+    return spec.split('.').reduce((o, k) => (o == null ? o : o[k]), r);
+  }
+  if (typeof spec === 'function') return spec(r);
+  return spec;
 }
 
-// ── KIT MATCHING ──────────────────────────────────────────────────────────
-const KIT_ALIASES = {
-  'MTATR': 'ATR',                              // Multi-timeframe ATR
-  'PSARBarHigher': 'ParabolicSAR',
-  'PSARBarLower': 'ParabolicSAR',
-  'WoodiesCCIZeroLineBreakDown': 'CCI',
-  'WoodiesCCIZeroLineBreakUP': 'CCI',
-  'StochFastKDown': 'Stochastic', 'StochFastKUp': 'Stochastic',
-  'StochSlowDChangesDown': 'Stochastic', 'StochSlowDChangesUp': 'Stochastic',
-  'StochSlowDRising': 'Stochastic', 'StochSlowDFalling': 'Stochastic',
-  'StochSlowDHigher': 'Stochastic', 'StochSlowDLower': 'Stochastic',
-  'StochFastKCrossUp': 'Stochastic', 'StochFastKCrossDown': 'Stochastic',
-  'StochSlowDCrossUp': 'Stochastic', 'StochSlowDCrossDown': 'Stochastic',
-};
-
-function patchMatchesKit(patch, kitIndicators) {
-  return patch.blocks.some(b => {
-    const k = b.replace(/^(?:Indicators\.|Stop\/Limit Price (?:Levels|Ranges)\.)/, '');
-    if (kitIndicators.includes(k)) return true;
-    if (kitIndicators.some(ind => k.startsWith(ind))) return true;
-    const aliased = KIT_ALIASES[k];
-    return aliased ? kitIndicators.includes(aliased) : false;
-  });
+// Itera la tabla INDICATORS y emite la lista de patches. Si kitKey se pasa
+// (string, p.ej. 'trend'), filtra a los indicadores cuyo .kit lo incluya.
+function buildPatchList(r, kitKey=null) {
+  const patches = [];
+  for (const [indKey, ind] of Object.entries(INDICATORS)) {
+    if (kitKey && !(ind.kit || []).includes(kitKey)) continue;
+    for (const [param, pSpec] of Object.entries(ind.params)) {
+      const range = resolveRange(pSpec.range, r);
+      if (!range || range.min == null || range.max == null) continue;
+      patches.push({
+        indKey,
+        label: ind.label,
+        blocks: pSpec.blocks || ind.blocks,
+        param,
+        range,
+      });
+    }
+  }
+  return patches;
 }
 
 // ── VOLATILITY REGIME ─────────────────────────────────────────────────────
@@ -1098,7 +1243,8 @@ function bsgInit() {
       const kitList          = computed(() => Object.values(KITS));
       const currentStrategy  = computed(() => STRATEGY_MODES[strategyMode.value] || STRATEGY_MODES.day);
       const currentKit       = computed(() => KITS[activeKit.value] || null);
-      const activeKitIndicators = computed(() => currentKit.value ? currentKit.value.indicators : null);
+      // Kit key activo ('' = todos). buildPatchList lo usa para filtrar.
+      const activeKitKey = computed(() => activeKit.value || null);
 
       // ── Búsqueda de símbolos ──
       const filteredSymbols = computed(() => {
@@ -1190,28 +1336,29 @@ function bsgInit() {
 
       const tableRows = computed(() => {
         if (!ranges.value.cci) return [];
-        const patches = buildPatchList(ranges.value, activeKitIndicators.value);
+        const patches = buildPatchList(ranges.value, activeKitKey.value);
         const seen=new Set(); const rows=[];
         const dp = defaultParams.value || {};
         let prevInd = null;
-        patches.forEach(({blocks,param,range}) => {
-          const indLabel = blocks[0].replace(/^Indicators\./,'').replace(/^Stop\/Limit Price (Levels|Ranges)\./,'').replace(/Changes(Down|Up)|Rising|Falling|Higher|Lower|CrossUp|CrossDown|ZeroLine.*/,'').replace(/CrossAbove.*|CrossBelow.*/,'') || blocks[0];
+        patches.forEach(({indKey,label,blocks,param,range}) => {
           const pn = IND_NAME[param]||param;
-          const key = `${indLabel}|${pn}`;
-          if(seen.has(key))return; seen.add(key);
+          const dedupKey = `${indKey}|${param}`;
+          if(seen.has(dedupKey))return; seen.add(dedupKey);
           // Look up default value from the FIRST block (representative of the group)
           const def = dp[blocks[0]]?.[param] || null;
           rows.push({
-            ind:indLabel, param:pn,
+            indKey,
+            ind:label,                   // label canónico (antes se infería con regex chain)
+            param:pn,
             min:range.min, max:range.max, step:range.step,
             defMin: def ? def.min  : null,
             defMax: def ? def.max  : null,
             defStep:def ? def.step : null,
             count:blocks.length+' blocks',
             blocks,                     // array completo de block keys (para tooltip/expander)
-            _isGroupStart: indLabel !== prevInd,
+            _isGroupStart: indKey !== prevInd,
           });
-          prevInd = indLabel;
+          prevInd = indKey;
         });
         return rows;
       });
@@ -1553,7 +1700,7 @@ function bsgInit() {
           const zipBytes=new Uint8Array(await resp.arrayBuffer());
           const {filename,raw}=await extractZipEntry(zipBytes);
           const xmlString=new TextDecoder('utf-8').decode(raw);
-          const patches=buildPatchList(ranges.value, activeKitIndicators.value);
+          const patches=buildPatchList(ranges.value, activeKitKey.value);
           const modXml=applyPatchesToXml(xmlString,patches);
           const modBytes=new TextEncoder().encode(modXml);
           const newZip=await buildZip(filename,modBytes);
@@ -1619,7 +1766,7 @@ function bsgInit() {
         showDefaults,state,assetInfo,ranges,errMsg,defaultParams,symSearch,symGridRef,
         tableFilter,showOnlyModified,filteredTableRows,
         categoryKeys,tfMins,tableRows,uniqueIndicators,SYMBOL_LIST,TF_OPTIONS,
-        STRATEGY_MODES,KITS,
+        STRATEGY_MODES,KITS,INDICATORS,activeKitKey,
         strategyModeList,kitList,currentStrategy,currentKit,fmtDefVal,SENTINEL_VALS,
         filteredSymbols,recommendedTFs,modifiedCount,modifiedPercent,whatBlock,
         toggleTheme,setTf,setHistInterval,setHistRange,setStrategyMode,setKit,
