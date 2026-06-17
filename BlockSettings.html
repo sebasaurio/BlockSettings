@@ -1177,21 +1177,61 @@ function fmtDefVal(v) {
   return v;
 }
 
+// ── XML PATCHER ───────────────────────────────────────────────────────────
+// Migrado a DOMParser nativo (browser) en Fase 2.2. El regex anterior era
+// fragil ante cambios de formato en el XML de SQX. Si DOMParser no esta
+// disponible o falla, se cae a un fallback basado en regex.
 function applyPatchesToXml(xmlString, patches) {
+  // Camino principal: DOMParser
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+      const parserError = doc.querySelector('parsererror');
+      if (parserError) throw new Error('XML inválido');
+
+      for (const { blocks, param, range } of patches) {
+        for (const blockKey of blocks) {
+          // CSS attribute selector con comillas dobles — escapa solo " y \
+          const sel = `Block[key="${cssAttrEscape(blockKey)}"]`;
+          const blockEls = doc.querySelectorAll(sel);
+          for (const blockEl of blockEls) {
+            const psel = `Param[key="${cssAttrEscape(param)}"]`;
+            const paramEls = blockEl.querySelectorAll(psel);
+            for (const paramEl of paramEls) {
+              paramEl.setAttribute('minValue', range.min);
+              paramEl.setAttribute('maxValue', range.max);
+              paramEl.setAttribute('step', range.step);
+            }
+          }
+        }
+      }
+      return new XMLSerializer().serializeToString(doc);
+    } catch (e) {
+      console.warn('[bsg] DOMParser falló, usando regex fallback:', e.message);
+      // cae al fallback
+    }
+  }
+
+  // Fallback regex (preserva el comportamiento de Fase 1)
+  return applyPatchesToXmlRegex(xmlString, patches);
+}
+
+// Escapa un valor para usarlo dentro de un selector CSS [attr="..."]
+// Solo necesita escapar " y \.
+function cssAttrEscape(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function applyPatchesToXmlRegex(xmlString, patches) {
   let xml = xmlString;
-
-  function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&'); }
-
-  patches.forEach(({blocks, param, range}) => {
+  function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); }
+  patches.forEach(({ blocks, param, range }) => {
     const escapedParam = escRe(param);
-
     blocks.forEach(blockKey => {
       const escapedKey = escRe(blockKey);
-
       const blockRe = new RegExp(
         `(<Block\\b[^>]*\\bkey="${escapedKey}"[^>]*>[\\s\\S]*?</Block>)`, 'g'
       );
-
       xml = xml.replace(blockRe, blockMatch => {
         const paramRe = new RegExp(
           `(<Param\\b(?=[^>]*\\bkey="${escapedParam}")[^/>]*/>)`, 'g'
@@ -1205,7 +1245,6 @@ function applyPatchesToXml(xmlString, patches) {
       });
     });
   });
-
   return xml;
 }
 
