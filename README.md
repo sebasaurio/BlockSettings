@@ -12,7 +12,7 @@ un `.sqb` parcheado listo para importarlo en SQX.
 | `BlockSettings.zip`   | Plantilla de `config.xml` con todos los bloques de SQX. El HTML lo lee, parchea y reempaqueta. |
 | `extracted/config.xml` | XML original extraído del zip (referencia, 21k líneas, 546 bloques). |
 | `extracted/USDJPY_M15_patched.xml` | Ejemplo de salida parcheada (USDJPY M15). |
-| `validate_patcher.mjs` | Test Node que replica la lógica del HTML y verifica el parcheo. |
+| `tests/` | Suite Node de tests (ver sección "Validación" abajo). |
 
 ## Símbolos disponibles (83 en total)
 
@@ -149,10 +149,11 @@ Total: **41 parámetros únicos** × ~11 bloques cada uno = ~460 atributos
 
 ## Validación
 
-Para verificar que el parcheo sigue funcionando tras cualquier cambio:
+La suite completa de tests vive en `tests/`. **Cero dependencias npm** — solo
+Node built-ins. Para correr todos:
 
 ```bash
-node validate_patcher.mjs
+for f in tests/*.mjs; do node "$f" || break; done
 ```
 
 Salida esperada: lista de indicadores con sus rangos parcheados para
@@ -160,6 +161,25 @@ Salida esperada: lista de indicadores con sus rangos parcheados para
 XAUUSD D1, NFLX D1. Cubre todos los tipos de activo (forex_major, forex_minor,
 crypto, commodity, stock) y todos los timeframes (M15 → D1). El caso USDJPY
 M15 se guarda además en `extracted/USDJPY_M15_patched.xml` para inspección.
+
+### Tests incluidos
+
+| Archivo | Cubre |
+|---|---|
+| `tests/validate_patcher.mjs` | Calibrador en 8 casos representativos; genera `extracted/USDJPY_M15_patched.xml`. |
+| `tests/test_xml_patcher.mjs` | Cross-check del parcheo XML (5 patches representativos). |
+| `tests/test_constrainers.mjs` | Dynamic step y constrainers bajo effMult=1.0/3.0/1.65. |
+| `tests/regression_patched_xml.mjs` | **E2E**: recalcula USDJPY M15 y compara byte-a-byte contra el committed. Falla si el calibrador deriva. |
+| `tests/test_yahoo_sym.mjs` | `toYahooSym()` y `classifySym()` — todos los tipos de activo + edge cases. |
+| `tests/test_vol_regime.mjs` | `computeVolRegime()` — low / normal / high / null. |
+| `tests/test_yahoo_cache.mjs` | Cache de Yahoo: round-trip, TTL, trim a 50, JSON corrupto. |
+| `tests/test_build_patch_list.mjs` | 41 patches / 118 block keys (regression canónica), shape, kits. |
+| `tests/test_resolve_range.mjs` | String paths, function specs, pass-through, null `r`. |
+| `tests/test_constrainers_edge.mjs` | effMult=4/10/16, threshold 2.5, todos los asset types, safety net. |
+| `tests/test_indicators_meta.mjs` | Cada indicador referencia bloques que existen en `config.xml` (detecta bloques rotos). |
+| `tests/test_sentinel_fmt.mjs` | `SENTINEL_VALS` y `fmtDefVal()`. |
+
+Ver `tests/README.md` para detalle completo.
 
 ## Notas técnicas
 

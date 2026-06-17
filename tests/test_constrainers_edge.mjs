@@ -1,0 +1,161 @@
+// test_constrainers_edge.mjs — Extra edge cases for applyConstrainers:
+// very high effMult, extreme values that break constrainers, safety net.
+
+import { strict as assert } from 'node:assert';
+import { computeRanges, applyDynamicSteps, applyConstrainers } from './lib_bsg.mjs';
+
+let ok = 0, fail = 0;
+function t(name, fn) {
+  try { fn(); console.log(`  OK   ${name}`); ok++; }
+  catch (e) { console.log(`  FAIL ${name}\n        ${e.message}`); fail++; }
+}
+
+// Walk every leaf with {min,max[,step]} and check min < max.
+function noInvertedRanges(r) {
+  const issues = [];
+  const walk = (obj, path) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj) {
+      if (obj.min >= obj.max) issues.push(`${path}: min=${obj.min} >= max=${obj.max}`);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k], path ? `${path}.${k}` : k);
+    }
+  };
+  walk(r, '');
+  return issues;
+}
+
+console.log('═══ applyConstrainers() edge cases ═══');
+
+// ── effMult very high (4.0) — beyond position mode ────────────────────
+t('effMult=4.0 does not crash', () => {
+  const r = computeRanges(15, 'forex_major', 0, 4.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  // safety net: no inverted ranges
+  const issues = noInvertedRanges(r);
+  assert.equal(issues.length, 0, `inverted ranges: ${issues.join('; ')}`);
+});
+
+t('effMult=4.0 doubles steps where effMult>2.5', () => {
+  const r = computeRanges(15, 'forex_major', 0, 4.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.equal(r.cci.period.step, 2,  `cci.period.step=${r.cci.period.step}`);
+  assert.equal(r.macd.fast.step, 2,   `macd.fast.step=${r.macd.fast.step}`);
+  assert.equal(r.ichimoku.senkou.step, 4, `ichimoku.senkou.step=${r.ichimoku.senkou.step}`);
+});
+
+t('effMult=10.0 (extreme) does not crash and stays consistent', () => {
+  const r = computeRanges(15, 'forex_major', 0, 10.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  const issues = noInvertedRanges(r);
+  assert.equal(issues.length, 0, `inverted: ${issues.join('; ')}`);
+});
+
+// ── Strategy mode on a long TF amplifies further ──────────────────────
+t('W1 position: effMult=4.0*4.0=16.0 (max) does not crash', () => {
+  const r = computeRanges(10080, 'forex_major', 0, 4.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  const issues = noInvertedRanges(r);
+  assert.equal(issues.length, 0, `inverted: ${issues.join('; ')}`);
+});
+
+// ── effMult just above threshold (2.51) vs just below (2.49) ─────────
+t('effMult=2.51 doubles step (just above threshold)', () => {
+  const r = computeRanges(15, 'forex_major', 0, 2.51);
+  applyDynamicSteps(r);
+  assert.equal(r.cci.period.step, 2);
+});
+
+t('effMult=2.49 does NOT double step (just below threshold)', () => {
+  const r = computeRanges(15, 'forex_major', 0, 2.49);
+  applyDynamicSteps(r);
+  assert.equal(r.cci.period.step, 1);
+});
+
+// ── Constrainer invariants under stress ───────────────────────────────
+t('MACD slow.min > fast.max invariant under effMult=5.0', () => {
+  const r = computeRanges(15, 'forex_major', 0, 5.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.ok(r.macd.slow.min > r.macd.fast.max, `slow.min=${r.macd.slow.min} fast.max=${r.macd.fast.max}`);
+});
+
+t('Ichimoku ordering (kijun > tenkan, senkou > kijun) under effMult=5.0', () => {
+  const r = computeRanges(15, 'forex_major', 0, 5.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.ok(r.ichimoku.kijun.min  > r.ichimoku.tenkan.max);
+  assert.ok(r.ichimoku.senkou.min > r.ichimoku.kijun.max);
+});
+
+t('KAMA long.min > short.max invariant under effMult=5.0', () => {
+  const r = computeRanges(15, 'forex_major', 0, 5.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.ok(r.kama.long.min > r.kama.short.max);
+});
+
+t('BB deviation.min < deviation.max invariant under effMult=5.0', () => {
+  const r = computeRanges(15, 'forex_major', 0, 5.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.ok(r.bb.deviation.min < r.bb.deviation.max, `min=${r.bb.deviation.min} max=${r.bb.deviation.max}`);
+  assert.ok(r.bb.deviation.min >= 0.5);
+  assert.ok(r.bb.deviation.max <= 4);
+});
+
+t('PSAR step.max < maximum.min invariant under effMult=5.0', () => {
+  const r = computeRanges(15, 'forex_major', 0, 5.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.ok(r.psar.step.max < r.psar.maximum.min, `step.max=${r.psar.step.max} maximum.min=${r.psar.maximum.min}`);
+});
+
+t('Stoch dPeriod.max <= kPeriod.max invariant under effMult=5.0', () => {
+  const r = computeRanges(15, 'forex_major', 0, 5.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.ok(r.stoch.dPeriod.max <= r.stoch.kPeriod.max);
+});
+
+// ── Asset-type coverage — each type should also pass invariants ──────
+for (const t_ of ['forex_major','forex_minor','index','crypto','commodity','stock']) {
+  t(`all invariants hold for assetType=${t_} effMult=3.0`, () => {
+    const r = computeRanges(15, t_, 0, 3.0);
+    applyDynamicSteps(r);
+    applyConstrainers(r);
+    const issues = noInvertedRanges(r);
+    assert.equal(issues.length, 0, `inverted: ${issues.join('; ')}`);
+  });
+}
+
+// ── Safety net: manually feed a broken ranges object ─────────────────
+// If a future refactor breaks a constrain, the safety net's walk() must
+// still ensure min < max for every leaf.
+t('safety net: if a leaf has min >= max, walk() bumps max = min + step', () => {
+  const r = {
+    cci:    { period: { min: 8, max: 5, step: 1 } },  // inverted
+    stoch:  { kPeriod: { min: 100, max: 50, step: 2 } },
+    rsi:    { period: { min: 9, max: 21, step: 1 } },
+  };
+  applyConstrainers(r);
+  const issues = noInvertedRanges(r);
+  assert.equal(issues.length, 0, `safety net failed: ${issues.join('; ')}`);
+  assert.equal(r.cci.period.max, 9);   // min(8) + step(1)
+  assert.equal(r.stoch.kPeriod.max, 102); // min(100) + step(2)
+});
+
+t('safety net: a leaf with step=0 uses default of 1', () => {
+  const r = { foo: { bar: { min: 5, max: 3, step: 0 } } };
+  applyConstrainers(r);
+  assert.equal(r.foo.bar.max, 6); // min(5) + (step||1) = 6
+});
+
+console.log(`\n${ok} ok, ${fail} fail`);
+process.exit(fail > 0 ? 1 : 0);
