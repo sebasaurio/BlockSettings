@@ -1004,6 +1004,81 @@ function computeRanges(tfMins, assetType, dailyVol, strategyMult=1.0) {
   };
 }
 
+// ── STEP DINÁMICO ───────────────────────────────────────────────────────
+// Ajusta el step de cada range segun effMult. Para effMult alto (swing/position
+// en TFs largos) el rango se vuelve enorme; doblar el step reduce la explosion
+// combinatoria sin perder representatividad. Para effMult bajo (scalping) se
+// mantiene el step fino porque hay pocos valores de todos modos.
+function dynStep(baseStep, effMult) {
+  if (effMult > 2.5) return baseStep * 2;
+  return baseStep;
+}
+
+function applyDynamicSteps(r) {
+  const em = r._effMult;
+  const walk = (obj) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj && 'step' in obj) {
+      obj.step = dynStep(obj.step, em);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(r);
+}
+
+// ── CONSTRAINERS ────────────────────────────────────────────────────────
+// Respeta el orden logico de los parametros:
+//   Stoch: dPeriod <= kPeriod
+//   MACD: slow > fast
+//   Ichimoku: kijun > tenkan, senkou > kijun
+//   KAMA: long > short
+//   BB: deviation en [0.5, 4]
+//   PSAR: step < maximum
+// Mutates r in place. Safety net: si un constrain rompe otro, lo deja
+// asi (preferimos un rango raro a un crash).
+function applyConstrainers(r) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (r.stoch?.dPeriod && r.stoch?.kPeriod) {
+    r.stoch.dPeriod.max = clamp(r.stoch.dPeriod.max, 1, r.stoch.kPeriod.max);
+    if (r.stoch.dPeriod.min > r.stoch.dPeriod.max) r.stoch.dPeriod.min = 1;
+  }
+  if (r.macd?.slow && r.macd?.fast) {
+    if (r.macd.slow.min <= r.macd.fast.max) r.macd.slow.min = r.macd.fast.max + r.macd.fast.step;
+    if (r.macd.slow.max <= r.macd.slow.min)  r.macd.slow.max = r.macd.slow.min + 5;
+  }
+  if (r.ichimoku) {
+    if (r.ichimoku.kijun.min <= r.ichimoku.tenkan.max) r.ichimoku.kijun.min  = r.ichimoku.tenkan.max + r.ichimoku.tenkan.step;
+    if (r.ichimoku.senkou.min <= r.ichimoku.kijun.max) r.ichimoku.senkou.min = r.ichimoku.kijun.max  + r.ichimoku.kijun.step;
+  }
+  if (r.kama?.long && r.kama?.short) {
+    if (r.kama.long.min <= r.kama.short.max) r.kama.long.min = r.kama.short.max + r.kama.short.step;
+  }
+  if (r.bb?.deviation) {
+    r.bb.deviation.min = clamp(r.bb.deviation.min, 0.5, 4);
+    r.bb.deviation.max = clamp(r.bb.deviation.max, 0.5, 4);
+    if (r.bb.deviation.min >= r.bb.deviation.max) r.bb.deviation.min = 0.5;
+  }
+  if (r.psar?.step && r.psar?.maximum) {
+    if (r.psar.step.max >= r.psar.maximum.min) {
+      r.psar.step.max = Math.max(r.psar.step.min, r.psar.maximum.min - r.psar.step.step);
+    }
+  }
+  const walk = (obj) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj) {
+      if (obj.min >= obj.max) obj.max = obj.min + (obj.step || 1);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(r);
+}
+
 // ── PATCH LIST ─────────────────────────────────────────────────────────────
 // Resuelve un range spec contra el objeto r producido por computeRanges().
 // Spec puede ser:
