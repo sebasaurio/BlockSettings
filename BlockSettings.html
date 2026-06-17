@@ -1091,48 +1091,78 @@ async function extractZipEntry(zipBytes){
   return {filename:fn,raw};
 }
 
-async function buildZip(filename,rawBytes){
-  const fnBytes=new TextEncoder().encode(filename);
-  const comp=await deflate(rawBytes);
-  const crc=CRC32(rawBytes);
-  const lfh=[
-    0x50,0x4b,0x03,0x04,  // signature
-    20,0,                  // version needed
-    0,0,                   // flags
-    8,0,                   // method: DEFLATE
-    0,0,                   // last mod time
-    0,0,                   // last mod date
-    ...le32(crc),
-    ...le32(comp.length),
-    ...le32(rawBytes.length),
-    ...le16(fnBytes.length),
-    ...le16(0),            // extra field length
-    ...fnBytes
+// Acepta uno o varios archivos: buildZip('x.xml', bytes) o buildZip([{filename, rawBytes}, ...])
+async function buildZip(filenameOrFiles, rawBytes) {
+  const files = rawBytes === undefined
+    ? filenameOrFiles
+    : [{ filename: filenameOrFiles, rawBytes }];
+  if (!files.length) throw new Error('buildZip: no files');
+
+  // Precomputar LFH + data + CD por archivo
+  const entries = [];
+  for (const f of files) {
+    const fnBytes = new TextEncoder().encode(f.filename);
+    const comp = await deflate(f.rawBytes);
+    const crc = CRC32(f.rawBytes);
+    const lfh = [
+      0x50,0x4b,0x03,0x04, 20,0, 0,0, 8,0, 0,0, 0,0,
+      ...le32(crc), ...le32(comp.length), ...le32(f.rawBytes.length),
+      ...le16(fnBytes.length), ...le16(0), ...fnBytes
+    ];
+    const lfhBytes = new Uint8Array(lfh);
+    entries.push({ fnBytes, comp, crc, lfh: lfhBytes });
+  }
+
+  // Calcular offsets y construir CD
+  const cdEntries = [];
+  let dataOff = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const cd = [
+      0x50,0x4b,0x01,0x02, 20,0, 20,0, 0,0, 8,0, 0,0, 0,0,
+      ...le32(e.crc), ...le32(e.comp.length), ...le32(files[i].rawBytes.length),
+      ...le16(e.fnBytes.length), ...le16(0), ...le16(0),
+      ...le16(0), ...le16(0), ...le32(0),
+      ...le32(dataOff),                    // relative offset of LFH
+      ...e.fnBytes
+    ];
+    cdEntries.push(new Uint8Array(cd));
+    dataOff += e.lfh.length + e.comp.length;
+  }
+
+  // Concatenar LFH + data
+  const lfhBlock = entries.map(e => {
+    const arr = new Uint8Array(e.lfh.length + e.comp.length);
+    arr.set(e.lfh, 0);
+    arr.set(e.comp, e.lfh.length);
+    return arr;
+  });
+  const lfhTotal = lfhBlock.reduce((a, b) => a + b.length, 0);
+  const lfhBuf = new Uint8Array(lfhTotal);
+  let p = 0;
+  for (const b of lfhBlock) { lfhBuf.set(b, p); p += b.length; }
+
+  // Concatenar CD
+  const cdTotal = cdEntries.reduce((a, b) => a + b.length, 0);
+  const cdBuf = new Uint8Array(cdTotal);
+  p = 0;
+  for (const b of cdEntries) { cdBuf.set(b, p); p += b.length; }
+
+  // EOCD
+  const eocd = [
+    0x50,0x4b,0x05,0x06, 0,0, 0,0,
+    files.length & 0xff, (files.length >> 8) & 0xff,    // total entries this disk
+    files.length & 0xff, (files.length >> 8) & 0xff,    // total entries
+    ...le32(cdBuf.length), ...le32(lfhBuf.length),
+    ...le16(0)
   ];
-  const cdOff=lfh.length+comp.length;
-  const cd=[
-    0x50,0x4b,0x01,0x02,  // signature
-    20,0,                  // version made by
-    20,0,                  // version needed
-    0,0,                   // flags
-    8,0,                   // method: DEFLATE
-    0,0,                   // last mod time
-    0,0,                   // last mod date
-    ...le32(crc),
-    ...le32(comp.length),
-    ...le32(rawBytes.length),
-    ...le16(fnBytes.length),
-    ...le16(0),            // extra field length
-    ...le16(0),            // comment length
-    ...le16(0),            // disk number start
-    ...le16(0),            // internal file attributes
-    ...le32(0),            // external file attributes
-    ...le32(0),            // relative offset of LFH (always 0 — single file)
-    ...fnBytes
-  ];
-  const eocd=[0x50,0x4b,0x05,0x06,0,0,0,0,1,0,1,0,...le32(cd.length),...le32(cdOff),...le16(0)];
-  const total=new Uint8Array(lfh.length+comp.length+cd.length+eocd.length);
-  let off=0;total.set(lfh,off);off+=lfh.length;total.set(comp,off);off+=comp.length;total.set(cd,off);off+=cd.length;total.set(eocd,off);
+  const eocdBytes = new Uint8Array(eocd);
+
+  // Total
+  const total = new Uint8Array(lfhBuf.length + cdBuf.length + eocdBytes.length);
+  total.set(lfhBuf, 0);
+  total.set(cdBuf, lfhBuf.length);
+  total.set(eocdBytes, lfhBuf.length + cdBuf.length);
   return total;
 }
 
@@ -1246,6 +1276,55 @@ function applyPatchesToXmlRegex(xmlString, patches) {
     });
   });
   return xml;
+}
+
+// ── VALIDACIÓN POST-PATCH ────────────────────────────────────────────────
+// Revisa el documento parcheado y devuelve lista de errores.
+// Cubre: min<max, step>0, sin sentinels en patches, sin valores NaN.
+function validatePatchedDoc(doc, patches) {
+  const errors = [];
+  const seen = new Set();
+  for (const { blocks, param, range } of patches) {
+    for (const blockKey of blocks) {
+      const blockEls = doc.querySelectorAll(`Block[key="${cssAttrEscape(blockKey)}"]`);
+      for (const blockEl of blockEls) {
+        const paramEls = blockEl.querySelectorAll(`Param[key="${cssAttrEscape(param)}"]`);
+        for (const paramEl of paramEls) {
+          // dedup por (blockKey, param, minValue) — puede haber varios con el mismo param
+          const key = `${blockKey}|${param}|${paramEl.getAttribute('minValue')}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          const min = paramEl.getAttribute('minValue');
+          const max = paramEl.getAttribute('maxValue');
+          const step = paramEl.getAttribute('step');
+
+          // Sentinels SQX son validos (significa "usar default") — no validar
+          if (SENTINEL_VALS.has(min) || SENTINEL_VALS.has(max)) continue;
+
+          const nMin = parseFloat(min);
+          const nMax = parseFloat(max);
+          const nStep = parseFloat(step);
+
+          if (isNaN(nMin) || isNaN(nMax)) {
+            errors.push(`${blockKey} / ${param}: min/max no son numeros ("${min}" / "${max}")`);
+            continue;
+          }
+          if (nMin >= nMax) {
+            errors.push(`${blockKey} / ${param}: min (${nMin}) >= max (${nMax})`);
+          }
+          if (isNaN(nStep) || nStep <= 0) {
+            errors.push(`${blockKey} / ${param}: step invalido ("${step}")`);
+          }
+          // Step > rango produce un solo valor posible
+          if (!isNaN(nStep) && nStep > (nMax - nMin) && (nMax - nMin) > 0) {
+            errors.push(`${blockKey} / ${param}: step (${nStep}) > rango (${nMax - nMin})`);
+          }
+        }
+      }
+    }
+  }
+  return errors;
 }
 
 // ── VUE APP ────────────────────────────────────────────────────────────────
@@ -1741,8 +1820,26 @@ function bsgInit() {
           const xmlString=new TextDecoder('utf-8').decode(raw);
           const patches=buildPatchList(ranges.value, activeKitKey.value);
           const modXml=applyPatchesToXml(xmlString,patches);
-          const modBytes=new TextEncoder().encode(modXml);
-          const newZip=await buildZip(filename,modBytes);
+
+          // Validar antes de empaquetar. Si hay errores, los mostramos
+          // y NO descargamos — el usuario decide qué hacer.
+          if (typeof DOMParser !== 'undefined') {
+            const doc = new DOMParser().parseFromString(modXml, 'application/xml');
+            const errs = validatePatchedDoc(doc, patches);
+            if (errs.length) {
+              errMsg.value = `Validación encontró ${errs.length} problema(s):\n` + errs.slice(0, 8).join('\n') + (errs.length > 8 ? `\n... y ${errs.length - 8} más` : '');
+              state.value='ready';
+              toast(`${errs.length} problemas de validación`, 'error', '✕ XML inválido');
+              return;
+            }
+          }
+
+          // ZIP multi-archivo: config.xml (parcheado) + config.original.xml (backup)
+          const modBytes = new TextEncoder().encode(modXml);
+          const newZip = await buildZip([
+            { filename, rawBytes: modBytes },
+            { filename: 'config.original.xml', rawBytes: raw },
+          ]);
           const sym=selectedSym.value?.sym||'custom';
           const kitSuffix = activeKit.value ? '_'+activeKit.value : '';
           const filename2 = `BlockSettings_${sym}_${tfLabel.value}_${strategyMode.value}${kitSuffix}.sqb`;
@@ -1751,7 +1848,7 @@ function bsgInit() {
           const a=Object.assign(document.createElement('a'),{href:url,download:filename2});
           document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
           state.value='ready';
-          toast(`<strong>${filename2}</strong><br>${patches.length} patches aplicados · ${tableRows.value.length} parámetros`, 'success', '✓ Descarga completada');
+          toast(`<strong>${filename2}</strong><br>${patches.length} patches aplicados · ${tableRows.value.length} parámetros · backup incluido`, 'success', '✓ Descarga completada');
         } catch(e){
           errMsg.value=e.message;
           state.value='ready';
