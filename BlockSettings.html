@@ -384,8 +384,18 @@
                   </span>
                 </td>
                 <td><span class="bsg-step-val">{{ row.step }}</span></td>
-                <td><span class="bsg-count-badge"
-                  :title="row.count + ' bloques SQX se modificarán'">{{ row.count }}</span></td>
+                <td>
+                  <details class="bsg-blocks-details"
+                    :title="'Click para ver los ' + row.blocks.length + ' bloques SQX afectados'">
+                    <summary>
+                      <span class="bsg-count-badge">{{ row.blocks.length }}</span>
+                      <span class="bsg-blocks-toggle" aria-hidden="true">▾</span>
+                    </summary>
+                    <ul class="bsg-blocks-list">
+                      <li v-for="b in row.blocks" :key="b"><code>{{ b }}</code></li>
+                    </ul>
+                  </details>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -1167,6 +1177,7 @@ function bsgInit() {
             defMax: def ? def.max  : null,
             defStep:def ? def.step : null,
             count:blocks.length+' blocks',
+            blocks,                     // array completo de block keys (para tooltip/expander)
             _isGroupStart: indLabel !== prevInd,
           });
           prevInd = indLabel;
@@ -1333,7 +1344,8 @@ function bsgInit() {
             indicator: r.ind, param: r.param,
             min: r.min, max: r.max, step: r.step,
             defMin: r.defMin, defMax: r.defMax, defStep: r.defStep,
-            blocksCount: parseInt(r.count, 10) || 0,
+            blocksCount: r.blocks.length,
+            blocks: r.blocks,
           })),
         };
         const ok = await copyToClipboard(JSON.stringify(payload, null, 2));

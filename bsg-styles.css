@@ -117,6 +117,26 @@ table.bsg-ranges tr:hover td{background:var(--surface2)}
 .bsg-count-badge{background:var(--neutral);color:var(--muted);border-radius:10px;
   padding:1px 7px;font-size:10px;font-weight:600}
 
+/* ── BLOCKS DROPDOWN (details) ─────────────────────── */
+.bsg-blocks-details{position:relative;display:inline-block}
+.bsg-blocks-details summary{
+  list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
+  user-select:none;padding:1px 4px;border-radius:4px;transition:background .15s}
+.bsg-blocks-details summary::-webkit-details-marker{display:none}
+.bsg-blocks-details summary:hover{background:var(--surface2)}
+.bsg-blocks-details[open] summary{background:var(--surface2)}
+.bsg-blocks-details[open] .bsg-blocks-toggle{transform:rotate(180deg)}
+.bsg-blocks-toggle{font-size:9px;color:var(--muted);transition:transform .2s;
+  display:inline-block;line-height:1}
+.bsg-blocks-list{position:absolute;right:0;top:100%;z-index:10;
+  margin:4px 0 0;padding:6px 8px;list-style:none;
+  background:var(--surface);border:1px solid var(--border);border-radius:6px;
+  box-shadow:var(--shadow-lg);min-width:220px;max-width:340px;max-height:240px;
+  overflow-y:auto;font-size:10px}
+.bsg-blocks-list li{padding:2px 0;white-space:nowrap}
+.bsg-blocks-list code{font-family:monospace;color:var(--label);
+  background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:10px}
+
 /* ── STRATEGY MODE BUTTONS ─────────────────────────── */
 .bsg-strat-btn{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;
   border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;
