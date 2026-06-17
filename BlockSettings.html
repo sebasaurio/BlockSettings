@@ -240,7 +240,13 @@
             <span>σ diaria: <strong>{{ (assetInfo.dailyVol*100).toFixed(2) }}%</strong></span>
             <span>{{ assetInfo.dataPoints }} {{ assetInfo.interval==='1d' ? 'días' : assetInfo.interval==='1wk' ? 'semanas' : 'meses' }}</span>
           </template>
-          <span class="bsg-asset-source">{{ assetInfo.found ? `📡 Yahoo (${assetInfo.interval}/${assetInfo.range})` : '📋 Valores por defecto' }}</span>
+          <span class="bsg-asset-source">
+            <template v-if="assetInfo.found">
+              📡 Yahoo ({{ assetInfo.interval }}/{{ assetInfo.range }})
+              <span v-if="assetInfo.cached" class="bsg-cache-badge" title="Datos servidos desde cache local (24h TTL)">⚡ cache</span>
+            </template>
+            <template v-else>📋 Valores por defecto</template>
+          </span>
         </div>
       </div>
 
@@ -573,6 +579,44 @@ const IND_NAME = {
   '#RSIPeriod#':'RSI Period',
 };
 
+// ── YAHOO CACHE ────────────────────────────────────────────────────────────
+// Cache de respuestas de Yahoo Finance en localStorage. Key = (yahooSym|interval|range).
+// TTL: 24h — la volatilidad historica cambia muy poco y la red mete latencia
+// innecesaria en cada cambio de TF/strategy/kit.
+const YAHOO_CACHE_KEY  = 'bsg.yahoo.v1';
+const YAHOO_CACHE_TTL  = 24 * 60 * 60 * 1000;  // 24h en ms
+const YAHOO_CACHE_MAX  = 50;                    // maximo de entradas guardadas
+
+function getYahooCache(yahooSym, interval, range) {
+  try {
+    const all = JSON.parse(localStorage.getItem(YAHOO_CACHE_KEY) || '{}');
+    const k = `${yahooSym}|${interval}|${range}`;
+    const entry = all[k];
+    if (!entry) return null;
+    if (Date.now() - entry.ts > YAHOO_CACHE_TTL) return null;
+    return entry.data;
+  } catch(_) { return null; }
+}
+
+function setYahooCache(yahooSym, interval, range, data) {
+  try {
+    const all = JSON.parse(localStorage.getItem(YAHOO_CACHE_KEY) || '{}');
+    const k = `${yahooSym}|${interval}|${range}`;
+    all[k] = { ts: Date.now(), data };
+    // Trim: mantener las N entradas mas recientes
+    const keys = Object.keys(all);
+    if (keys.length > YAHOO_CACHE_MAX) {
+      keys.sort((a, b) => all[a].ts - all[b].ts);
+      keys.slice(0, keys.length - YAHOO_CACHE_MAX).forEach(kk => delete all[kk]);
+    }
+    localStorage.setItem(YAHOO_CACHE_KEY, JSON.stringify(all));
+  } catch(_) { /* localStorage lleno o deshabilitado */ }
+}
+
+function clearYahooCache() {
+  try { localStorage.removeItem(YAHOO_CACHE_KEY); } catch(_) {}
+}
+
 // ── YAHOO FINANCE ──────────────────────────────────────────────────────────
 const FUTURES_MAP = {NQ:'NQ=F',ES:'ES=F',YM:'YM=F',RTY:'RTY=F',CL:'CL=F',GC:'GC=F',SI:'SI=F',NG:'NG=F',ZB:'ZB=F',ZN:'ZN=F',MNQ:'NQ=F',MES:'ES=F',MCL:'CL=F',MGC:'GC=F','6B':'6B=F','6E':'6E=F','6J':'6J=F','6A':'6A=F','6C':'6C=F','6S':'6S=F','6M':'6M=F','6N':'6N=F',HG:'HG=F',PL:'PL=F',PA:'PA=F',ZC:'ZC=F',ZW:'ZW=F',ZS:'ZS=F',LE:'LE=F',GF:'GF=F'};
 const INDEX_MAP   = {SPX500:'^GSPC',SP500:'^GSPC',US500:'^GSPC',NDX:'^NDX',US100:'^NDX',NAS100:'^NDX',DJI:'^DJI',US30:'^DJI',DAX:'^GDAXI',GER40:'^GDAXI',FTSE:'^FTSE',UK100:'^FTSE',CAC:'^FCHI',FRA40:'^FCHI',NIKKEI:'^N225',JPN225:'^N225',HSI:'^HSI',VIX:'^VIX',AUS200:'^AXJO',ASX:'^AXJO',ESP35:'^IBEX',IBEX:'^IBEX',HK50:'^HSI',EUSTX50:'^STOXX50E',STOXX:'^STOXX50E'};
@@ -600,6 +644,12 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
     '1mo': {perYear:12,  perDay:21},
   };
   const f = factors[interval] || factors['1d'];
+  // 1) Intentar cache primero
+  const cached = getYahooCache(ys, interval, range);
+  if (cached) {
+    return { ...cached, cached: true };
+  }
+  // 2) Fetch desde Yahoo
   for (const host of ['query1','query2']) {
     try {
       const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`;
@@ -621,11 +671,13 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
       }
       const assetType=knownType||classifySym(rawSym,res.meta.quoteType);
       const volRegime = computeVolRegime(closes);
-      return {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime};
+      const result = {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime,cached:false};
+      setYahooCache(ys, interval, range, result);
+      return result;
     } catch(_){continue;}
   }
   const assetType=knownType||classifySym(rawSym,'');
-  return {found:false,interval,range,annualVol:0,dailyVol:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null};
+  return {found:false,yahooSym:ys,interval,range,annualVol:0,dailyVol:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null,cached:false};
 }
 
 function classifySym(raw,quoteType) {
