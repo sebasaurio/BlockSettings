@@ -42,64 +42,284 @@ function computeRanges(tfMins, assetType, dailyVol=0, strategyMult=1.0) {
   };
 }
 
-function buildPatchList(r, kitFilter=null) {
-  const CCI_ALL   = ['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'];
-  const RSI_ALL   = ['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'];
-  const STOCH_ALL = ['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'];
-  const MACD_ALL  = ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'];
-  const BB_ALL    = ['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'];
-  const ATR_ALL   = ['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'];
-  const MA_ALL    = ['Indicators.SMA','Indicators.EMA','Indicators.TEMA'];
-  const ADX_ALL   = ['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'];
-  const VWAP_ALL  = ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'];
-  const AVWAP_ALL = ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'];
-  const PSAR_ALL  = ['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'];
-  const all = [
-    {blocks:CCI_ALL,   param:'#Period#',    range:r.cci.period},
-    {blocks:['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],param:'#Level#',range:{min:-r.cci.level.max,max:r.cci.level.max,step:r.cci.level.step}},
-    {blocks:RSI_ALL,   param:'#Period#',    range:r.rsi.period},
-    {blocks:STOCH_ALL, param:'#KPeriod#',   range:r.stoch.kPeriod},
-    {blocks:STOCH_ALL, param:'#DPeriod#',   range:r.stoch.dPeriod},
-    {blocks:STOCH_ALL, param:'#Slowing#',   range:r.stoch.slowing},
-    {blocks:MACD_ALL,  param:'#Fast#',      range:r.macd.fast},
-    {blocks:MACD_ALL,  param:'#Slow#',      range:r.macd.slow},
-    {blocks:MACD_ALL,  param:'#Smooth#',    range:r.macd.smooth},
-    {blocks:BB_ALL,    param:'#Period#',    range:r.bb.period},
-    {blocks:BB_ALL,    param:'#Deviation#', range:r.bb.deviation},
-    {blocks:ATR_ALL,   param:'#Period#',    range:r.atr.period},
-    {blocks:MA_ALL,    param:'#Period#',    range:r.ma.period},
-    {blocks:ADX_ALL,   param:'#Period#',    range:r.adx.period},
-    {blocks:VWAP_ALL,  param:'#VWAPPeriod#',range:r.vwap.period},
-    {blocks:AVWAP_ALL, param:'#StdDevMult#',range:r.avwap.stdDev},
-    {blocks:PSAR_ALL,  param:'#Step#',      range:r.psar.step},
-    {blocks:PSAR_ALL,  param:'#Maximum#',   range:r.psar.maximum},
-    {blocks:['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],param:'#Period#',range:r.generic.period},
-    {blocks:['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],param:'#Period#',range:r.ma.period},
-    {blocks:['Indicators.OSMA'],param:'#FastEMA#',     range:r.macd.fast},
-    {blocks:['Indicators.OSMA'],param:'#SlowEMA#',     range:r.macd.slow},
-    {blocks:['Indicators.OSMA'],param:'#SignalPeriod#',range:r.macd.smooth},
-    {blocks:['Indicators.QQE'],        param:'#RSIPeriod#',   range:r.rsi.period},
-    {blocks:['Indicators.SuperTrend'], param:'#ATRPeriod#',   range:r.atr.period},
-    {blocks:['Indicators.KeltnerChannel'],param:'#Period#',   range:r.atr.period},
-    {blocks:['Indicators.KeltnerChannel'],param:'#Deviation#',range:r.bb.deviation},
-    {blocks:['Indicators.WaveTrend'],  param:'#ChannelLength#',range:r.wavetrend.channel},
-    {blocks:['Indicators.WaveTrend'],  param:'#AverageLength#',range:r.wavetrend.average},
-    {blocks:['Indicators.Ichimoku'],   param:'#TenkanPeriod#',range:r.ichimoku.tenkan},
-    {blocks:['Indicators.Ichimoku'],   param:'#KijunPeriod#', range:r.ichimoku.kijun},
-    {blocks:['Indicators.Ichimoku'],   param:'#SenkouPeriod#',range:r.ichimoku.senkou},
-    {blocks:['Indicators.KAMA'],       param:'#ERPeriod#',    range:r.kama.er},
-    {blocks:['Indicators.KAMA'],       param:'#ShortPeriod#', range:r.kama.short},
-    {blocks:['Indicators.KAMA'],       param:'#LongPeriod#',  range:r.kama.long},
-    {blocks:['Indicators.SchaffTrendCycle'],param:'#StochPeriod#',range:r.stc.stoch},
-    {blocks:['Indicators.SchaffTrendCycle'],param:'#FastPeriod#', range:r.stc.fast},
-    {blocks:['Indicators.SchaffTrendCycle'],param:'#SlowPeriod#', range:r.stc.slow},
-    {blocks:['Indicators.LaguerreRSI'],param:'#Gamma#',       range:r.laguerre.gamma},
-    {blocks:['Indicators.SRPercentRank'],param:'#Length#',    range:r.generic.period},
-    {blocks:['Indicators.SRPercentRank'],param:'#ATRPeriod#', range:r.atr.period},
-  ];
-  if (!kitFilter) return all;
-  return all.filter(p => patchMatchesKit(p, kitFilter));
+function dynStep(baseStep, effMult) {
+  if (effMult > 2.5) return baseStep * 2;
+  return baseStep;
 }
+
+function applyDynamicSteps(r) {
+  const em = r._effMult;
+  const walk = (obj) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj && 'step' in obj) {
+      obj.step = dynStep(obj.step, em);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(r);
+}
+
+function applyConstrainers(r) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (r.stoch?.dPeriod && r.stoch?.kPeriod) {
+    r.stoch.dPeriod.max = clamp(r.stoch.dPeriod.max, 1, r.stoch.kPeriod.max);
+    if (r.stoch.dPeriod.min > r.stoch.dPeriod.max) r.stoch.dPeriod.min = 1;
+  }
+  if (r.macd?.slow && r.macd?.fast) {
+    if (r.macd.slow.min <= r.macd.fast.max) r.macd.slow.min = r.macd.fast.max + r.macd.fast.step;
+    if (r.macd.slow.max <= r.macd.slow.min)  r.macd.slow.max = r.macd.slow.min + 5;
+  }
+  if (r.ichimoku) {
+    if (r.ichimoku.kijun.min <= r.ichimoku.tenkan.max)  r.ichimoku.kijun.min  = r.ichimoku.tenkan.max + r.ichimoku.tenkan.step;
+    if (r.ichimoku.senkou.min <= r.ichimoku.kijun.max)  r.ichimoku.senkou.min = r.ichimoku.kijun.max  + r.ichimoku.kijun.step;
+  }
+  if (r.kama?.long && r.kama?.short) {
+    if (r.kama.long.min <= r.kama.short.max) r.kama.long.min = r.kama.short.max + r.kama.short.step;
+  }
+  if (r.bb?.deviation) {
+    r.bb.deviation.min = clamp(r.bb.deviation.min, 0.5, 4);
+    r.bb.deviation.max = clamp(r.bb.deviation.max, 0.5, 4);
+    if (r.bb.deviation.min >= r.bb.deviation.max) r.bb.deviation.min = 0.5;
+  }
+  if (r.psar?.step && r.psar?.maximum) {
+    if (r.psar.step.max >= r.psar.maximum.min) {
+      r.psar.step.max = Math.max(r.psar.step.min, r.psar.maximum.min - r.psar.step.step);
+    }
+  }
+  const walk = (obj) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj) {
+      if (obj.min >= obj.max) obj.max = obj.min + (obj.step || 1);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(r);
+}
+
+function buildPatchList(r, kitKey=null) {
+  const patches = [];
+  for (const [indKey, ind] of Object.entries(INDICATORS)) {
+    if (kitKey && !(ind.kit || []).includes(kitKey)) continue;
+    for (const [param, pSpec] of Object.entries(ind.params)) {
+      const range = resolveRange(pSpec.range, r);
+      if (!range || range.min == null || range.max == null) continue;
+      patches.push({
+        indKey,
+        label: ind.label,
+        blocks: pSpec.blocks || ind.blocks,
+        param,
+        range,
+      });
+    }
+  }
+  return patches;
+}
+
+function resolveRange(spec, r) {
+  if (typeof spec === 'string') {
+    return spec.split('.').reduce((o, k) => (o == null ? o : o[k]), r);
+  }
+  if (typeof spec === 'function') return spec(r);
+  return spec;
+}
+
+// ── Tabla declarativa de indicadores (espejo de BlockSettings.html) ─────
+const INDICATORS = {
+  cci: {
+    label: 'CCI',
+    blocks: ['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'],
+    kit: ['trend', 'reversion'],
+    params: {
+      '#Period#': { range: 'cci.period' },
+      '#Level#':  { blocks: ['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],
+                    range: (r) => ({ min: -r.cci.level.max, max: r.cci.level.max, step: r.cci.level.step }) },
+    },
+  },
+  rsi: {
+    label: 'RSI',
+    blocks: ['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'],
+    kit: ['trend', 'reversion'],
+    params: { '#Period#': { range: 'rsi.period' } },
+  },
+  stoch: {
+    label: 'Stochastic',
+    blocks: ['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'],
+    kit: ['reversion'],
+    params: {
+      '#KPeriod#': { range: 'stoch.kPeriod' },
+      '#DPeriod#': { range: 'stoch.dPeriod' },
+      '#Slowing#': { range: 'stoch.slowing' },
+    },
+  },
+  macd: {
+    label: 'MACD',
+    blocks: ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'],
+    kit: ['trend'],
+    params: {
+      '#Fast#':   { range: 'macd.fast' },
+      '#Slow#':   { range: 'macd.slow' },
+      '#Smooth#': { range: 'macd.smooth' },
+    },
+  },
+  bb: {
+    label: 'BollingerBands',
+    blocks: ['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'],
+    kit: ['trend', 'reversion', 'breakout', 'volatility'],
+    params: {
+      '#Period#':    { range: 'bb.period' },
+      '#Deviation#': { range: 'bb.deviation' },
+    },
+  },
+  atr: {
+    label: 'ATR',
+    blocks: ['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'],
+    kit: ['trend', 'breakout', 'volatility'],
+    params: { '#Period#': { range: 'atr.period' } },
+  },
+  ma: {
+    label: 'Moving Averages',
+    blocks: ['Indicators.SMA','Indicators.EMA','Indicators.TEMA'],
+    kit: ['trend'],
+    params: { '#Period#': { range: 'ma.period' } },
+  },
+  adx: {
+    label: 'ADX',
+    blocks: ['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'],
+    kit: ['trend'],
+    params: { '#Period#': { range: 'adx.period' } },
+  },
+  vwap: {
+    label: 'VWAP',
+    blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'],
+    kit: ['breakout'],
+    params: { '#VWAPPeriod#': { range: 'vwap.period' } },
+  },
+  avwap: {
+    label: 'AnchoredVWAP',
+    blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'],
+    kit: ['breakout', 'volatility'],
+    params: { '#StdDevMult#': { range: 'avwap.stdDev' } },
+  },
+  psar: {
+    label: 'ParabolicSAR',
+    blocks: ['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'],
+    kit: ['trend'],
+    params: {
+      '#Step#':    { range: 'psar.step' },
+      '#Maximum#': { range: 'psar.maximum' },
+    },
+  },
+  generic: {
+    label: 'Generic Oscillators',
+    blocks: ['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],
+    kit: ['reversion', 'breakout', 'volatility'],
+    params: { '#Period#': { range: 'generic.period' } },
+  },
+  maAdvanced: {
+    label: 'MA Advanced',
+    blocks: ['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],
+    kit: ['trend'],
+    params: { '#Period#': { range: 'ma.period' } },
+  },
+  osma: {
+    label: 'OSMA',
+    blocks: ['Indicators.OSMA'],
+    kit: ['trend'],
+    params: {
+      '#FastEMA#':     { range: 'macd.fast' },
+      '#SlowEMA#':     { range: 'macd.slow' },
+      '#SignalPeriod#': { range: 'macd.smooth' },
+    },
+  },
+  qqe: {
+    label: 'QQE',
+    blocks: ['Indicators.QQE'],
+    kit: ['volatility'],
+    params: { '#RSIPeriod#': { range: 'rsi.period' } },
+  },
+  supertrend: {
+    label: 'SuperTrend',
+    blocks: ['Indicators.SuperTrend'],
+    kit: ['trend'],
+    params: { '#ATRPeriod#': { range: 'atr.period' } },
+  },
+  kc: {
+    label: 'KeltnerChannel',
+    blocks: ['Indicators.KeltnerChannel'],
+    kit: ['reversion', 'breakout', 'volatility'],
+    params: {
+      '#Period#':    { range: 'atr.period' },
+      '#Deviation#': { range: 'bb.deviation' },
+    },
+  },
+  wavetrend: {
+    label: 'WaveTrend',
+    blocks: ['Indicators.WaveTrend'],
+    kit: ['volatility'],
+    params: {
+      '#ChannelLength#': { range: 'wavetrend.channel' },
+      '#AverageLength#': { range: 'wavetrend.average' },
+    },
+  },
+  ichimoku: {
+    label: 'Ichimoku',
+    blocks: ['Indicators.Ichimoku'],
+    kit: ['trend'],
+    params: {
+      '#TenkanPeriod#': { range: 'ichimoku.tenkan' },
+      '#KijunPeriod#':  { range: 'ichimoku.kijun' },
+      '#SenkouPeriod#': { range: 'ichimoku.senkou' },
+    },
+  },
+  kama: {
+    label: 'KAMA',
+    blocks: ['Indicators.KAMA'],
+    kit: ['trend'],
+    params: {
+      '#ERPeriod#':    { range: 'kama.er' },
+      '#ShortPeriod#': { range: 'kama.short' },
+      '#LongPeriod#':  { range: 'kama.long' },
+    },
+  },
+  stc: {
+    label: 'SchaffTrendCycle',
+    blocks: ['Indicators.SchaffTrendCycle'],
+    kit: ['reversion'],
+    params: {
+      '#StochPeriod#': { range: 'stc.stoch' },
+      '#FastPeriod#':  { range: 'stc.fast' },
+      '#SlowPeriod#':  { range: 'stc.slow' },
+    },
+  },
+  laguerre: {
+    label: 'LaguerreRSI',
+    blocks: ['Indicators.LaguerreRSI'],
+    kit: ['reversion'],
+    params: { '#Gamma#': { range: 'laguerre.gamma' } },
+  },
+  srpercentrank: {
+    label: 'SRPercentRank',
+    blocks: ['Indicators.SRPercentRank'],
+    kit: ['reversion'],
+    params: {
+      '#Length#':    { range: 'generic.period' },
+      '#ATRPeriod#': { range: 'atr.period' },
+    },
+  },
+};
+
+const KITS = {
+  trend:      { key:'trend',      label:'Trend Following' },
+  reversion:  { key:'reversion',  label:'Mean Reversion' },
+  breakout:   { key:'breakout',   label:'Breakout' },
+  volatility: { key:'volatility', label:'Volatility' },
+};
 
 function escRe(s){ return s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&'); }
 
@@ -109,31 +329,6 @@ const STRATEGY_MODES = {
   swing:    { key:'swing',    label:'Swing',       mult:1.8, suggestedTF:'H4-D1' },
   position: { key:'position', label:'Position',    mult:3.0, suggestedTF:'W1+' },
 };
-const KITS = {
-  trend:      { key:'trend',      label:'Trend Following', indicators:['ADX','ATR','SMA','EMA','TEMA','SuperTrend','Ichimoku','ParabolicSAR','Aroon','Vortex','HullMovingAverage','LinearRegression','LWMA','SMMA'] },
-  reversion:  { key:'reversion',  label:'Mean Reversion', indicators:['CCI','RSI','Stochastic','BollingerBands','WilliamsPR','DeMarker','ROC','Momentum','KeltnerChannel','LaguerreRSI','SchaffTrendCycle','SRPercentRank'] },
-  breakout:   { key:'breakout',   label:'Breakout',        indicators:['BollingerBands','ATR','KeltnerChannel','VWAP','AnchoredVWAP','StdDev','UlcerIndex'] },
-  volatility: { key:'volatility', label:'Volatility',      indicators:['ATR','BollingerBands','KeltnerChannel','StdDev','AnchoredVWAP','UlcerIndex','MTATR','WaveTrend','QQE'] },
-};
-const KIT_ALIASES = {
-  'MTATR': 'ATR', 'PSARBarHigher': 'ParabolicSAR', 'PSARBarLower': 'ParabolicSAR',
-  'WoodiesCCIZeroLineBreakDown': 'CCI', 'WoodiesCCIZeroLineBreakUP': 'CCI',
-  'StochFastKDown': 'Stochastic', 'StochFastKUp': 'Stochastic',
-  'StochSlowDChangesDown': 'Stochastic', 'StochSlowDChangesUp': 'Stochastic',
-  'StochSlowDRising': 'Stochastic', 'StochSlowDFalling': 'Stochastic',
-  'StochSlowDHigher': 'Stochastic', 'StochSlowDLower': 'Stochastic',
-  'StochFastKCrossUp': 'Stochastic', 'StochFastKCrossDown': 'Stochastic',
-  'StochSlowDCrossUp': 'Stochastic', 'StochSlowDCrossDown': 'Stochastic',
-};
-function patchMatchesKit(patch, kitIndicators) {
-  return patch.blocks.some(b => {
-    const k = b.replace(/^(?:Indicators\.|Stop\/Limit Price (?:Levels|Ranges)\.)/, '');
-    if (kitIndicators.includes(k)) return true;
-    if (kitIndicators.some(ind => k.startsWith(ind))) return true;
-    const aliased = KIT_ALIASES[k];
-    return aliased ? kitIndicators.includes(aliased) : false;
-  });
-}
 
 function applyPatchesToXml(xmlString, patches) {
   let xml = xmlString;
@@ -177,6 +372,8 @@ const cases = [
 
 for (const c of cases) {
   const r = computeRanges(c.tf, c.type, 0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
   const patches = buildPatchList(r);
   const mod = applyPatchesToXml(xmlOrig, patches);
 
@@ -241,6 +438,8 @@ for (const c of cases) {
 console.log('\n\n═══ STRATEGY MODE COMPARISON (USDJPY M15, day/forex_major) ═══');
 for (const [key, mode] of Object.entries(STRATEGY_MODES)) {
   const r = computeRanges(15, 'forex_major', 0, mode.mult);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
   console.log(`  ${mode.label.padEnd(12)} sm=${mode.mult}x  effMult=${r._effMult.toFixed(2)}  CCI period: ${r.cci.period.min}-${r.cci.period.max}, RSI: ${r.rsi.period.min}-${r.rsi.period.max}, MA: ${r.ma.period.min}-${r.ma.period.max}`);
 }
 
@@ -248,9 +447,15 @@ for (const [key, mode] of Object.entries(STRATEGY_MODES)) {
 console.log('\n\n═══ KIT FILTER COMPARISON (USDJPY M15) ═══');
 for (const [key, kit] of Object.entries(KITS)) {
   const r = computeRanges(15, 'forex_major', 0, 1.0);
-  const patches = buildPatchList(r, kit.indicators);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  const patches = buildPatchList(r, kit.key);
   const blockKeys = new Set();
   for (const p of patches) for (const b of p.blocks) blockKeys.add(b);
-  console.log(`  ${kit.label.padEnd(20)} ${patches.length} patches  ${blockKeys.size} block keys  (${kit.indicators.length} indicators in kit)`);
+  const indCount = Object.keys(INDICATORS).filter(k => INDICATORS[k].kit?.includes(kit.key)).length;
+  console.log(`  ${kit.label.padEnd(20)} ${patches.length} patches  ${blockKeys.size} block keys  (${indCount} indicators in kit)`);
 }
-console.log('  ' + 'Todos (sin kit)'.padEnd(20) + `${buildPatchList(computeRanges(15, 'forex_major', 0, 1.0)).length} patches  118 block keys`);
+const rAll = computeRanges(15, 'forex_major', 0, 1.0);
+applyDynamicSteps(rAll);
+applyConstrainers(rAll);
+console.log('  ' + 'Todos (sin kit)'.padEnd(20) + `${buildPatchList(rAll).length} patches  118 block keys`);
