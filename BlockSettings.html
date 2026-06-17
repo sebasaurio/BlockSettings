@@ -1,0 +1,1365 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Block Settings Generator — BotPulse Trading</title>
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<link rel="stylesheet" href="bsg-styles.css">
+</head>
+<body>
+
+<div id="bsg-app">
+
+<!-- ══ HEADER ══════════════════════════════════════════ -->
+<header class="bsg-header">
+  <div class="bsg-header-inner">
+    <div class="bsg-logo" aria-hidden="true">⚡</div>
+    <div class="bsg-header-text">
+      <div class="bsg-header-title">BotPulse Trading</div>
+      <div class="bsg-header-sub">Calibrador de bloques SQX · basado en volatilidad histórica</div>
+    </div>
+  </div>
+</header>
+
+<!-- ══ MAIN ════════════════════════════════════════════ -->
+<div class="bsg-main">
+
+  <!-- ── LEFT: CONFIGURACIÓN ── -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+
+    <!-- Símbolo -->
+    <div class="bsg-card">
+      <div class="bsg-card-title">📌 Selecciona el símbolo</div>
+      <div class="bsg-cat-tabs" role="tablist">
+        <button v-for="cat in categoryKeys" :key="cat"
+          class="bsg-cat-tab" :class="{active: activeCat===cat}"
+          @click="activeCat=cat"
+          :aria-label="'Categoría ' + cat"
+          :aria-selected="activeCat===cat"
+          role="tab">{{ cat }}</button>
+      </div>
+      <input class="bsg-search" v-model="symSearch" type="search"
+        placeholder="🔍 Filtrar símbolos..." aria-label="Filtrar símbolos" />
+      <div class="bsg-sym-grid bsg-scroll-shadow"
+        ref="symGridRef" @scroll="updateScrollShadow">
+        <template v-if="filteredSymbols.length">
+          <button v-for="item in filteredSymbols" :key="item.sym"
+            class="bsg-chip" :class="{selected: selectedSym?.sym===item.sym}"
+            @click="selectSymbol(item)"
+            :title="item.name"
+            :aria-label="item.name + ' (' + item.sym + ')'"
+            :aria-pressed="selectedSym?.sym===item.sym">
+            {{ item.sym }}
+          </button>
+        </template>
+        <div v-else class="bsg-sym-empty">Sin coincidencias para «{{ symSearch }}»</div>
+      </div>
+    </div>
+
+    <!-- Timeframe -->
+    <div class="bsg-card">
+      <div class="bsg-card-title">⏱ Timeframe</div>
+      <div class="bsg-tf-grid">
+        <button v-for="tf in TF_OPTIONS" :key="tf.label"
+          class="bsg-tf-btn"
+          :class="{active: tfLabel===tf.label, recommended: recommendedTFs.includes(tf.label)}"
+          @click="setTf(tf.label)"
+          :title="recommendedTFs.includes(tf.label) ? 'Recomendado para ' + currentStrategy.label : ''"
+          :aria-label="'Timeframe ' + tf.label">{{ tf.label }}</button>
+      </div>
+      <div v-if="recommendedTFs.length" style="font-size:10px;color:var(--success);margin-top:8px;font-weight:600">
+        ★ {{ currentStrategy.label }} usa: {{ recommendedTFs.join(', ') }}
+      </div>
+    </div>
+
+    <!-- Datos históricos (Yahoo) -->
+    <div class="bsg-card">
+      <div class="bsg-card-title">📡 Datos históricos</div>
+      <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:6px">Intervalo</div>
+      <div class="bsg-tf-grid" style="margin-bottom:10px">
+        <button class="bsg-tf-btn" :class="{active: histInterval==='1d'}"  @click="setHistInterval('1d')">1d</button>
+        <button class="bsg-tf-btn" :class="{active: histInterval==='1wk'}" @click="setHistInterval('1wk')">1wk</button>
+        <button class="bsg-tf-btn" :class="{active: histInterval==='1mo'}" @click="setHistInterval('1mo')">1mo</button>
+      </div>
+      <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:6px">Periodo</div>
+      <div class="bsg-tf-grid">
+        <button class="bsg-tf-btn" :class="{active: histRange==='2y'}"  @click="setHistRange('2y')">2y</button>
+        <button class="bsg-tf-btn" :class="{active: histRange==='5y'}"  @click="setHistRange('5y')">5y</button>
+        <button class="bsg-tf-btn" :class="{active: histRange==='10y'}" @click="setHistRange('10y')">10y</button>
+        <button class="bsg-tf-btn" :class="{active: histRange==='max'}" @click="setHistRange('max')">max</button>
+      </div>
+      <div style="font-size:10px;color:var(--muted);margin-top:10px;line-height:1.5">
+        <strong style="color:var(--label)">Recomendado:</strong> 1d / 5y — estándar de mercado, captura el ciclo actual (incluye COVID, bear 2022, recuperación) sin sesgo pre-COVID de tipos cero.
+      </div>
+      <button class="bsg-preset-btn" @click="useRecommended"
+        aria-label="Aplicar preset recomendado 1 día y 5 años">
+        ⚡ Usar preset recomendado (1d / 5y)
+      </button>
+    </div>
+
+    <!-- Modo de estrategia -->
+    <div class="bsg-card">
+      <div class="bsg-card-title">🎯 Modo de estrategia</div>
+      <div class="bsg-tf-grid" style="flex-direction:column;gap:5px">
+        <button v-for="m in strategyModeList" :key="m.key"
+          class="bsg-strat-btn" :class="{active: strategyMode===m.key}"
+          @click="setStrategyMode(m.key)"
+          :title="'TF sugerido: ' + m.suggestedTF + ' · multiplicador ' + m.mult + 'x'"
+          :aria-label="'Modo ' + m.label + ', timeframe sugerido ' + m.suggestedTF"
+          :aria-pressed="strategyMode===m.key">
+          <span class="bsg-strat-icon" aria-hidden="true">{{ m.icon }}</span>
+          <span class="bsg-strat-label">{{ m.label }}</span>
+          <span class="bsg-strat-tf">{{ m.suggestedTF }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Kit de indicadores -->
+    <div class="bsg-card">
+      <div class="bsg-card-title">📦 Kit de indicadores</div>
+      <div style="display:flex;flex-direction:column;gap:5px" role="radiogroup" aria-label="Kit de indicadores">
+        <button class="bsg-kit-btn" :class="{active: activeKit===''}"
+          @click="setKit('')"
+          :aria-label="'Kit todos los indicadores sin filtro'"
+          :aria-pressed="activeKit===''">
+          <span class="bsg-kit-icon" aria-hidden="true">🎛</span>
+          <span>Todos (sin filtro)</span>
+        </button>
+        <button v-for="k in kitList" :key="k.key"
+          class="bsg-kit-btn" :class="{active: activeKit===k.key}"
+          @click="setKit(k.key)"
+          :title="k.desc"
+          :aria-label="'Kit ' + k.label"
+          :aria-pressed="activeKit===k.key">
+          <span class="bsg-kit-icon" aria-hidden="true">{{ k.icon }}</span>
+          <span>{{ k.label }}</span>
+        </button>
+      </div>
+      <div v-if="activeKit" style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5">
+        {{ currentKit.desc }}
+      </div>
+    </div>
+
+    <!-- Botón analizar -->
+    <button class="bsg-btn bsg-btn-primary" @click="analyze"
+      :disabled="!selectedSym || state==='loading'"
+      aria-label="Calcular rangos calibrados">
+      <span v-if="state==='loading'" class="bsg-spinner"></span>
+      <span>{{ state==='loading' ? 'Calculando...' : '🔍 Calcular Rangos' }}</span>
+    </button>
+
+    <!-- Error -->
+    <div v-if="errMsg" class="bsg-err-box" role="alert">
+      <span style="flex:1;white-space:pre-line">⚠ {{ errMsg }}</span>
+      <button class="bsg-err-close" @click="errMsg=''"
+        aria-label="Cerrar mensaje de error">×</button>
+    </div>
+
+    <!-- Botones de descarga -->
+    <template v-if="state==='ready' || state==='generating'">
+      <div class="bsg-btn-row">
+        <button class="bsg-btn bsg-btn-success" style="flex:1" @click="download"
+          :disabled="state==='generating'"
+          aria-label="Descargar archivo SQB calibrado">
+          <span v-if="state==='generating'" class="bsg-spinner"></span>
+          <span>{{ state==='generating' ? 'Generando…' : '⬇ Descargar .sqb calibrado' }}</span>
+        </button>
+      </div>
+      <button class="bsg-btn bsg-btn-outline" style="width:100%" @click="downloadDefault"
+        aria-label="Descargar SQB original sin calibrar">
+        ⬇ Restaurar por defecto
+      </button>
+    </template>
+
+  </div><!-- /left -->
+
+  <!-- ── RIGHT: RESULTADOS ── -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+
+    <!-- Estado vacío -->
+    <div v-if="state==='idle'" class="bsg-card">
+      <div class="bsg-state-box">
+        <div class="bsg-state-icon">⚙</div>
+        <div class="bsg-state-msg">Selecciona un símbolo y un timeframe, luego pulsa <strong>Calcular Rangos</strong>.</div>
+        <div class="bsg-quick-start">
+          <div class="bsg-quick-start-label">O prueba directamente con:</div>
+          <div class="bsg-quick-start-grid">
+            <button class="bsg-quick-btn" @click="quickStart('EURUSD','M15','day')"
+              aria-label="Probar con EURUSD M15 day trading">
+              EURUSD · M15 · Day
+            </button>
+            <button class="bsg-quick-btn" @click="quickStart('BTCUSD','H1','swing')"
+              aria-label="Probar con Bitcoin H1 swing">
+              BTCUSD · H1 · Swing
+            </button>
+            <button class="bsg-quick-btn" @click="quickStart('XAUUSD','H4','position')"
+              aria-label="Probar con Oro H4 position">
+              XAUUSD · H4 · Position
+            </button>
+            <button class="bsg-quick-btn" @click="quickStart('NQ','M30','scalping')"
+              aria-label="Probar con Nasdaq M30 scalping">
+              NQ · M30 · Scalping
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cargando -->
+    <div v-else-if="state==='loading'" class="bsg-card">
+      <div class="bsg-state-box">
+        <div class="bsg-spinner bsg-spinner-dark" style="width:32px;height:32px;border-width:3px"></div>
+        <div class="bsg-state-msg">Obteniendo datos de volatilidad histórica…</div>
+      </div>
+    </div>
+
+    <!-- Resultados -->
+    <template v-else-if="state==='ready' || state==='generating'">
+
+      <div class="bsg-asset-banner">
+        <div class="bsg-asset-line">
+          <span class="bsg-asset-badge">{{ assetInfo.typeName }}</span>
+          <span class="bsg-asset-vol">
+            <strong>{{ selectedSym?.name || selectedSym?.sym }}</strong>
+            &nbsp;·&nbsp; TF: <strong>{{ tfLabel }}</strong>
+            &nbsp;·&nbsp; Modo: <strong>{{ currentStrategy.icon }} {{ currentStrategy.label }}</strong>
+            <template v-if="activeKit">
+              &nbsp;·&nbsp; Kit: <strong>{{ currentKit.icon }} {{ currentKit.label }}</strong>
+            </template>
+          </span>
+          <span v-if="assetInfo.volRegime" class="bsg-regime-badge" :class="'bsg-regime-' + assetInfo.volRegime.regime"
+            :title="'Vol actual vs histórico: ' + assetInfo.volRegime.regime + ' (P25=' + (assetInfo.volRegime.p25*100).toFixed(2) + '%, P50=' + (assetInfo.volRegime.p50*100).toFixed(2) + '%, P75=' + (assetInfo.volRegime.p75*100).toFixed(2) + '%)'">
+            {{ assetInfo.volRegime.regime==='low' ? '📉' : assetInfo.volRegime.regime==='high' ? '📈' : '📊' }}
+            Vol {{ assetInfo.volRegime.regime==='low' ? 'baja' : assetInfo.volRegime.regime==='high' ? 'alta' : 'normal' }}
+          </span>
+        </div>
+        <div class="bsg-asset-line">
+          <template v-if="assetInfo.annualVol > 0">
+            <span>Vol. anual: <strong>{{ (assetInfo.annualVol*100).toFixed(1) }}%</strong></span>
+            <span>σ diaria: <strong>{{ (assetInfo.dailyVol*100).toFixed(2) }}%</strong></span>
+            <span>{{ assetInfo.dataPoints }} {{ assetInfo.interval==='1d' ? 'días' : assetInfo.interval==='1wk' ? 'semanas' : 'meses' }}</span>
+          </template>
+          <span class="bsg-asset-source">{{ assetInfo.found ? `📡 Yahoo (${assetInfo.interval}/${assetInfo.range})` : '📋 Valores por defecto' }}</span>
+        </div>
+      </div>
+
+      <div class="bsg-summary-grid">
+        <div class="bsg-stat-card">
+          <div class="bsg-stat-val">{{ tableRows.length }}</div>
+          <div class="bsg-stat-lbl">Parámetros calibrados</div>
+        </div>
+        <div class="bsg-stat-card">
+          <div class="bsg-stat-val">{{ uniqueIndicators }}</div>
+          <div class="bsg-stat-lbl">Indicadores</div>
+        </div>
+        <div class="bsg-stat-card">
+          <div class="bsg-stat-val">{{ (ranges._effMult || 1).toFixed(2) }}×</div>
+          <div class="bsg-stat-lbl">Mult. efectivo (TF × estrategia)</div>
+        </div>
+      </div>
+
+      <!-- Qué se calibró -->
+      <div v-if="whatBlock" class="bsg-what-block">
+        <div class="bsg-what-stats">
+          <span class="bsg-what-stat">σ diaria: <strong>{{ whatBlock.dailyVol }}%</strong></span>
+          <span class="bsg-what-stat">Vol anualizada: <strong>{{ whatBlock.annualVol }}%</strong></span>
+          <span class="bsg-what-stat">Mult. TF: <strong>{{ whatBlock.tfMult }}×</strong></span>
+          <span class="bsg-what-stat">Mult. estrategia: <strong>{{ whatBlock.stratMult }}×</strong></span>
+          <span class="bsg-what-stat">Vol. adj: <strong>{{ whatBlock.volMult }}×</strong></span>
+          <span class="bsg-what-stat">Eff. final: <strong>{{ whatBlock.effMult }}×</strong></span>
+        </div>
+        <div class="bsg-what-text">
+          Para <strong>{{ selectedSym?.sym }}</strong> en <strong>{{ tfLabel }}</strong> · <strong>{{ currentStrategy.label }}</strong>
+          se calibraron <strong>{{ tableRows.length }}</strong> parámetros con periodos
+          <strong>{{ whatBlock.interpretation }}</strong> ({{ whatBlock.calibrationPct }}% vs H1 base).
+        </div>
+      </div>
+
+      <div class="bsg-card" style="padding:0;overflow:hidden">
+        <div style="padding:16px 20px 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div class="bsg-card-title" style="margin-bottom:0">📊 Rangos calibrados</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span v-if="showDefaults && defaultParams" class="bsg-diff-summary"
+              :title="'Valores que difieren del default'">
+              {{ modifiedCount }} / {{ tableRows.length }} modificados · {{ modifiedPercent }}%
+            </span>
+            <button class="bsg-toggle-btn" :class="{active: showDefaults}"
+              @click="showDefaults = !showDefaults"
+              :disabled="!defaultParams"
+              :title="defaultParams ? 'Mostrar/ocultar valores por defecto' : 'Cargando valores por defecto...'"
+              aria-label="Comparar con valores por defecto">
+              {{ showDefaults ? '◉' : '◌' }} Comparar
+            </button>
+            <button class="bsg-export-btn" @click="exportCSV"
+              title="Copiar tabla como CSV" aria-label="Exportar tabla como CSV">
+              📋 CSV
+            </button>
+            <button class="bsg-export-btn" @click="exportJSON"
+              title="Copiar tabla como JSON" aria-label="Exportar tabla como JSON">
+              { } JSON
+            </button>
+          </div>
+        </div>
+        <div class="bsg-results-wrap" style="padding:0 0 4px">
+          <table class="bsg-ranges">
+            <thead>
+              <tr>
+                <th>Indicador</th>
+                <th>Parámetro</th>
+                <th>Mínimo</th>
+                <th v-if="showDefaults">Default min</th>
+                <th>Máximo</th>
+                <th v-if="showDefaults">Default max</th>
+                <th>Step</th>
+                <th>Blocks</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, i) in tableRows" :key="i"
+                :class="{'group-start': row._isGroupStart}">
+                <td><span class="bsg-ind-name">{{ row.ind }}</span></td>
+                <td><span class="bsg-param-name">{{ row.param }}</span></td>
+                <td>
+                  <div class="bsg-bar-wrap">
+                    <span class="bsg-bar-val" :class="{'bsg-changed': showDefaults && String(row.defMin) !== String(row.min) && row.defMin !== null}">
+                      {{ row.min }}
+                    </span>
+                    <div class="bsg-bar-track" v-if="getBarMetrics(row)">
+                      <div class="bsg-bar-fill" :style="barStyle(row)"></div>
+                      <div v-if="showDefaults && getBarMetrics(row).defLeft !== null"
+                        class="bsg-bar-def" :style="barDefStyle(row)"></div>
+                    </div>
+                  </div>
+                </td>
+                <td v-if="showDefaults">
+                  <span class="bsg-range-val bsg-def-val" :class="{'bsg-changed': String(row.defMin) !== String(row.min) && row.defMin !== null}">
+                    {{ fmtDefVal(row.defMin) }}
+                  </span>
+                </td>
+                <td>
+                  <div class="bsg-bar-wrap">
+                    <span class="bsg-bar-val" :class="{'bsg-changed': showDefaults && String(row.defMax) !== String(row.max) && row.defMax !== null}">
+                      {{ row.max }}
+                    </span>
+                  </div>
+                </td>
+                <td v-if="showDefaults">
+                  <span class="bsg-range-val bsg-def-val" :class="{'bsg-changed': String(row.defMax) !== String(row.max) && row.defMax !== null}">
+                    {{ fmtDefVal(row.defMax) }}
+                  </span>
+                </td>
+                <td><span class="bsg-step-val">{{ row.step }}</span></td>
+                <td><span class="bsg-count-badge"
+                  :title="row.count + ' bloques SQX se modificarán'">{{ row.count }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="showDefaults && defaultParams" style="padding:8px 20px 12px;font-size:10px;color:var(--muted);line-height:1.5">
+          <strong style="color:var(--label)">Resaltado en amarillo</strong> = valor distinto al default.
+          <strong>—</strong> = sentinel SQX (-1000001 a -1000004) que significa "usar rango por defecto del bloque".
+        </div>
+      </div>
+
+    </template>
+
+  </div><!-- /right -->
+
+</div><!-- /bsg-main -->
+
+<!-- ══ DISCLAIMER ══════════════════════════════════════ -->
+<div class="bsg-disclaimer">
+  <div class="bsg-disclaimer-inner">
+    Este análisis se proporciona estrictamente con fines informativos y educativos. No constituye
+    asesoramiento financiero, de inversión ni de trading. Los rangos de calibración se calculan
+    con base en datos históricos de volatilidad y heurísticas estadísticas; los resultados reales
+    pueden variar. El trading conlleva riesgo sustancial. Consulta a un asesor financiero antes de
+    tomar decisiones de inversión. <strong>Esta herramienta utiliza matemática estadística sobre
+    datos históricos; la ejecución real en el mercado puede variar significativamente.</strong>
+  </div>
+</div>
+
+<!-- Floating theme toggle -->
+<button class="bsg-fab-theme" @click="toggleTheme"
+  :title="theme==='dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'"
+  :aria-label="theme==='dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'">
+  {{ theme==='dark' ? '☀' : '🌙' }}
+</button>
+
+<!-- Toast container (for download success/error) -->
+<div class="bsg-toast-container" aria-live="polite" aria-atomic="false"></div>
+
+</div><!-- /#bsg-app -->
+
+</body>
+
+<script>
+'use strict';
+
+// ── CONFIGURACIÓN ──────────────────────────────────────────────────────────
+// Ruta local: BlockSettings.zip debe estar en la misma carpeta que este HTML.
+// Para servidor web cambiar a una URL absoluta (p.ej. '/wp-content/uploads/2026/06/BlockSettings.zip').
+const BSG_ZIP_URL = './BlockSettings.zip';
+
+// CORS proxy para evitar bloqueos del navegador al llamar a Yahoo desde localhost.
+// Opciones:
+//   'https://corsproxy.io/?'                  (rápido, sin registro)
+//   'https://api.allorigins.win/raw?url='     (alternativa, a veces más lenta)
+//   'https://cors.sh/?'                       (otra alternativa)
+// Ponlo a '' (vacío) cuando sirvas la página desde un dominio real con CORS
+// configurado, o cuando uses tu propio backend proxy (opción 2 recomendada en prod).
+const CORS_PROXY = 'https://corsproxy.io/?';
+
+// ── DATOS ──────────────────────────────────────────────────────────────────
+const SYMBOL_LIST = {
+  'Forex Majors': [
+    {sym:'EURUSD',name:'Euro / US Dollar',       type:'forex_major'},
+    {sym:'GBPUSD',name:'Pound / US Dollar',      type:'forex_major'},
+    {sym:'USDJPY',name:'US Dollar / Yen',        type:'forex_major'},
+    {sym:'USDCHF',name:'US Dollar / Franc',      type:'forex_major'},
+    {sym:'AUDUSD',name:'Australian / US Dollar', type:'forex_major'},
+    {sym:'USDCAD',name:'US Dollar / Canadian',   type:'forex_major'},
+    {sym:'NZDUSD',name:'New Zealand / US Dollar',type:'forex_major'},
+  ],
+  'Forex Menores': [
+    {sym:'EURGBP',name:'Euro / Pound',      type:'forex_minor'},
+    {sym:'EURJPY',name:'Euro / Yen',        type:'forex_minor'},
+    {sym:'GBPJPY',name:'Pound / Yen',       type:'forex_minor'},
+    {sym:'EURCHF',name:'Euro / Franc',      type:'forex_minor'},
+    {sym:'AUDCAD',name:'AUD / Canadian',    type:'forex_minor'},
+    {sym:'AUDNZD',name:'AUD / NZD',         type:'forex_minor'},
+    {sym:'CADJPY',name:'Canadian / Yen',    type:'forex_minor'},
+    {sym:'GBPCHF',name:'Pound / Franc',     type:'forex_minor'},
+    {sym:'NZDCAD',name:'NZD / Canadian',    type:'forex_minor'},
+    {sym:'NZDCHF',name:'NZD / Franc',       type:'forex_minor'},
+    {sym:'NZDJPY',name:'NZD / Yen',         type:'forex_minor'},
+    {sym:'AUDJPY',name:'AUD / Yen',         type:'forex_minor'},
+    {sym:'AUDCHF',name:'AUD / Franc',       type:'forex_minor'},
+    {sym:'CADCHF',name:'Canadian / Franc',  type:'forex_minor'},
+    {sym:'EURCAD',name:'Euro / Canadian',   type:'forex_minor'},
+    {sym:'EURNZD',name:'Euro / NZD',        type:'forex_minor'},
+    {sym:'GBPCAD',name:'Pound / Canadian',  type:'forex_minor'},
+  ],
+  'Futuros': [
+    {sym:'NQ',  name:'Nasdaq 100 Futures',  type:'index'},
+    {sym:'ES',  name:'S&P 500 Futures',     type:'index'},
+    {sym:'YM',  name:'Dow Jones Futures',   type:'index'},
+    {sym:'RTY', name:'Russell 2000 Futures',type:'index'},
+    {sym:'CL',  name:'Crude Oil Futures',   type:'commodity'},
+    {sym:'GC',  name:'Gold Futures',        type:'commodity'},
+    {sym:'SI',  name:'Silver Futures',      type:'commodity'},
+    {sym:'NG',  name:'Natural Gas Futures', type:'commodity'},
+    {sym:'ZB',  name:'T-Bond Futures',      type:'index'},
+    {sym:'MNQ', name:'Micro Nasdaq Futures',type:'index'},
+    {sym:'MES', name:'Micro S&P Futures',   type:'index'},
+    {sym:'6B',  name:'British Pound Futures',type:'forex_minor'},
+    {sym:'6E',  name:'Euro FX Futures',      type:'forex_minor'},
+    {sym:'6J',  name:'Japanese Yen Futures', type:'forex_minor'},
+    {sym:'6A',  name:'Australian Dollar Futures',type:'forex_minor'},
+    {sym:'6C',  name:'Canadian Dollar Futures', type:'forex_minor'},
+    {sym:'HG',  name:'Copper Futures',      type:'commodity'},
+    {sym:'PL',  name:'Platinum Futures',    type:'commodity'},
+    {sym:'PA',  name:'Palladium Futures',   type:'commodity'},
+  ],
+  'Crypto': [
+    {sym:'BTCUSD',name:'Bitcoin / USD',  type:'crypto'},
+    {sym:'ETHUSD',name:'Ethereum / USD', type:'crypto'},
+    {sym:'XRPUSD',name:'Ripple / USD',   type:'crypto'},
+    {sym:'SOLUSD',name:'Solana / USD',   type:'crypto'},
+    {sym:'BNBUSD',name:'BNB / USD',      type:'crypto'},
+    {sym:'ADAUSD',name:'Cardano / USD',  type:'crypto'},
+  ],
+  'Índices CFD': [
+    {sym:'SPX500',name:'S&P 500 CFD',    type:'index'},
+    {sym:'US100', name:'Nasdaq 100 CFD', type:'index'},
+    {sym:'US30',  name:'Dow Jones CFD',  type:'index'},
+    {sym:'GER40', name:'DAX 40 CFD',     type:'index'},
+    {sym:'UK100', name:'FTSE 100 CFD',   type:'index'},
+    {sym:'JPN225',name:'Nikkei 225 CFD', type:'index'},
+    {sym:'FRA40', name:'CAC 40 CFD',     type:'index'},
+    {sym:'AUS200',name:'ASX 200 CFD',    type:'index'},
+    {sym:'ESP35', name:'IBEX 35 CFD',    type:'index'},
+    {sym:'HK50',  name:'Hang Seng CFD',  type:'index'},
+    {sym:'EUSTX50',name:'Euro Stoxx 50 CFD', type:'index'},
+  ],
+  'Materias Primas': [
+    {sym:'XAUUSD',name:'Gold / USD',       type:'commodity'},
+    {sym:'XAGUSD',name:'Silver / USD',     type:'commodity'},
+    {sym:'XTIUSD',name:'WTI Oil / USD',    type:'commodity'},
+    {sym:'XBRUSD',name:'Brent Oil / USD',  type:'commodity'},
+    {sym:'NATGAS',name:'Natural Gas',      type:'commodity'},
+    {sym:'XPDUSD',name:'Palladium / USD',  type:'commodity'},
+    {sym:'XPTUSD',name:'Platinum / USD',   type:'commodity'},
+    {sym:'XCUUSD',name:'Copper / USD',     type:'commodity'},
+  ],
+  'Acciones': [
+    {sym:'AAPL', name:'Apple Inc.',         type:'stock'},
+    {sym:'TSLA', name:'Tesla Inc.',         type:'stock'},
+    {sym:'MSFT', name:'Microsoft Corp.',    type:'stock'},
+    {sym:'GOOGL',name:'Alphabet (Google)',  type:'stock'},
+    {sym:'AMZN', name:'Amazon.com Inc.',    type:'stock'},
+    {sym:'NVDA', name:'NVIDIA Corp.',       type:'stock'},
+    {sym:'META', name:'Meta Platforms',     type:'stock'},
+    {sym:'NFLX', name:'Netflix Inc.',       type:'stock'},
+    {sym:'AMD',  name:'Advanced Micro Devices',type:'stock'},
+    {sym:'JPM',  name:'JPMorgan Chase',     type:'stock'},
+    {sym:'V',    name:'Visa Inc.',          type:'stock'},
+    {sym:'JNJ',  name:'Johnson & Johnson',  type:'stock'},
+    {sym:'KO',   name:'Coca-Cola Co.',      type:'stock'},
+    {sym:'DIS',  name:'Walt Disney Co.',    type:'stock'},
+    {sym:'INTC', name:'Intel Corp.',        type:'stock'},
+  ],
+};
+
+const TF_OPTIONS = [
+  {label:'M1',mins:1},{label:'M5',mins:5},{label:'M15',mins:15},
+  {label:'M30',mins:30},{label:'H1',mins:60},{label:'H4',mins:240},
+  {label:'D1',mins:1440},{label:'W1',mins:10080},
+];
+
+// ── STRATEGY MODES ─────────────────────────────────────────────────────────
+// Multiplicador de periodos: scalping usa periodos cortos, position usa largos.
+// Se combina con tfMult: effMult = tm * sm
+const STRATEGY_MODES = {
+  scalping: { key:'scalping', label:'Scalping',    mult:0.5, suggestedTF:'M1-M5',  icon:'⚡' },
+  day:      { key:'day',      label:'Day Trading', mult:1.0, suggestedTF:'M15-H1', icon:'☀'  },
+  swing:    { key:'swing',    label:'Swing',       mult:1.8, suggestedTF:'H4-D1',  icon:'🌊' },
+  position: { key:'position', label:'Position',    mult:3.0, suggestedTF:'W1+',    icon:'🏔' },
+};
+
+// ── INDICATOR KITS ─────────────────────────────────────────────────────────
+// Cada kit filtra los bloques a parchear. Si está activo, solo se incluyen
+// las patches cuyos indicadores pertenezcan al kit.
+const KITS = {
+  trend: {
+    key:'trend', label:'Trend Following', icon:'📈',
+    indicators:['ADX','ATR','SMA','EMA','TEMA','SuperTrend','Ichimoku','ParabolicSAR','Aroon','Vortex','HullMovingAverage','LinearRegression','LWMA','SMMA'],
+    desc:'ADX, ATR, MAs, SuperTrend, Ichimoku, ParabolicSAR'
+  },
+  reversion: {
+    key:'reversion', label:'Mean Reversion', icon:'🔄',
+    indicators:['CCI','RSI','Stochastic','BollingerBands','WilliamsPR','DeMarker','ROC','Momentum','KeltnerChannel','LaguerreRSI','SchaffTrendCycle','SRPercentRank'],
+    desc:'CCI, RSI, Stoch, BB, Williams%, DeMarker, ROC, KC'
+  },
+  breakout: {
+    key:'breakout', label:'Breakout', icon:'🚀',
+    indicators:['BollingerBands','ATR','KeltnerChannel','VWAP','AnchoredVWAP','StdDev','UlcerIndex','DonchianChannel'],
+    desc:'BB, ATR, KC, VWAP, AnchoredVWAP, StdDev'
+  },
+  volatility: {
+    key:'volatility', label:'Volatility', icon:'〰',
+    indicators:['ATR','BollingerBands','KeltnerChannel','StdDev','AnchoredVWAP','UlcerIndex','MTATR','WaveTrend','QQE'],
+    desc:'ATR, BB, KC, StdDev, AnchoredVWAP, WaveTrend, QQE'
+  },
+};
+
+const TYPE_NAMES = {
+  forex_major:'Forex Major',forex_minor:'Forex Minor',index:'Índice / Futuro',
+  crypto:'Crypto',commodity:'Materia Prima',stock:'Acción',
+};
+
+const IND_NAME = {
+  '#Period#':'Período','#KPeriod#':'K Period','#DPeriod#':'D Period',
+  '#Slowing#':'Slowing','#Fast#':'Fast','#Slow#':'Slow','#Smooth#':'Smooth',
+  '#Deviation#':'Desviación','#FastEMA#':'Fast EMA','#SlowEMA#':'Slow EMA',
+  '#SignalPeriod#':'Signal Period','#VWAPPeriod#':'VWAP Period',
+  '#StdDevMult#':'StdDev Mult','#Step#':'Step','#Maximum#':'Maximum',
+  '#Level#':'Level','#TenkanPeriod#':'Tenkan','#KijunPeriod#':'Kijun',
+  '#SenkouPeriod#':'Senkou','#ERPeriod#':'ER Period','#ShortPeriod#':'Short',
+  '#LongPeriod#':'Long','#ChannelLength#':'Channel','#AverageLength#':'Average',
+  '#StochPeriod#':'Stoch Period','#FastPeriod#':'Fast Period','#SlowPeriod#':'Slow Period',
+  '#Gamma#':'Gamma','#ATRPeriod#':'ATR Period','#Length#':'Length',
+  '#RSIPeriod#':'RSI Period',
+};
+
+// ── YAHOO FINANCE ──────────────────────────────────────────────────────────
+const FUTURES_MAP = {NQ:'NQ=F',ES:'ES=F',YM:'YM=F',RTY:'RTY=F',CL:'CL=F',GC:'GC=F',SI:'SI=F',NG:'NG=F',ZB:'ZB=F',ZN:'ZN=F',MNQ:'NQ=F',MES:'ES=F',MCL:'CL=F',MGC:'GC=F','6B':'6B=F','6E':'6E=F','6J':'6J=F','6A':'6A=F','6C':'6C=F','6S':'6S=F','6M':'6M=F','6N':'6N=F',HG:'HG=F',PL:'PL=F',PA:'PA=F',ZC:'ZC=F',ZW:'ZW=F',ZS:'ZS=F',LE:'LE=F',GF:'GF=F'};
+const INDEX_MAP   = {SPX500:'^GSPC',SP500:'^GSPC',US500:'^GSPC',NDX:'^NDX',US100:'^NDX',NAS100:'^NDX',DJI:'^DJI',US30:'^DJI',DAX:'^GDAXI',GER40:'^GDAXI',FTSE:'^FTSE',UK100:'^FTSE',CAC:'^FCHI',FRA40:'^FCHI',NIKKEI:'^N225',JPN225:'^N225',HSI:'^HSI',VIX:'^VIX',AUS200:'^AXJO',ASX:'^AXJO',ESP35:'^IBEX',IBEX:'^IBEX',HK50:'^HSI',EUSTX50:'^STOXX50E',STOXX:'^STOXX50E'};
+const COMM_MAP    = {XAUUSD:'GC=F',GOLD:'GC=F',XAGUSD:'SI=F',SILVER:'SI=F',XTIUSD:'CL=F',OIL:'CL=F',WTI:'CL=F',USOIL:'CL=F',XBRUSD:'BZ=F',BRENT:'BZ=F',UKOIL:'BZ=F',NATGAS:'NG=F',XPDUSD:'PA=F',PALLADIUM:'PA=F',XPTUSD:'PL=F',PLATINUM:'PL=F',XCUUSD:'HG=F',COPPER:'HG=F'};
+
+function toYahooSym(raw) {
+  const b = raw.trim().toUpperCase().replace(/[_\-].*$/,'');
+  if (FUTURES_MAP[b]) return FUTURES_MAP[b];
+  if (INDEX_MAP[b])   return INDEX_MAP[b];
+  if (COMM_MAP[b])    return COMM_MAP[b];
+  if (/^(BTC|ETH|XRP|SOL|DOGE|BNB|ADA|MATIC)/.test(b)) {
+    const ccy = b.replace(/(USD|EUR|USDT|BUSD)$/,'');
+    return ccy !== b ? ccy+'-USD' : b+'-USD';
+  }
+  if (b.length===6) return b+'=X';
+  return b;
+}
+
+async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
+  const ys = toYahooSym(rawSym);
+  // Annualization factors: periods per year, periods per trading day
+  const factors = {
+    '1d':  {perYear:252, perDay:1},
+    '1wk': {perYear:52,  perDay:5},
+    '1mo': {perYear:12,  perDay:21},
+  };
+  const f = factors[interval] || factors['1d'];
+  for (const host of ['query1','query2']) {
+    try {
+      const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`;
+      const url = CORS_PROXY
+        ? CORS_PROXY + encodeURIComponent(yahooUrl)
+        : yahooUrl;
+      const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
+      if (!r.ok) continue;
+      const j = await r.json();
+      const res = j.chart?.result?.[0]; if (!res) continue;
+      const closes = (res.indicators?.quote?.[0]?.close||[]).filter(Boolean);
+      let annualVol=0, dailyVol=0;
+      if (closes.length>5) {
+        const rets=[];
+        for(let i=1;i<closes.length;i++) rets.push(Math.log(closes[i]/closes[i-1]));
+        const mean=rets.reduce((a,b)=>a+b,0)/rets.length;
+        const wVol=Math.sqrt(rets.reduce((a,b)=>a+(b-mean)**2,0)/rets.length);
+        annualVol=wVol*Math.sqrt(f.perYear); dailyVol=wVol/Math.sqrt(f.perDay);
+      }
+      const assetType=knownType||classifySym(rawSym,res.meta.quoteType);
+      const volRegime = computeVolRegime(closes);
+      return {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime};
+    } catch(_){continue;}
+  }
+  const assetType=knownType||classifySym(rawSym,'');
+  return {found:false,interval,range,annualVol:0,dailyVol:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null};
+}
+
+function classifySym(raw,quoteType) {
+  const b=raw.trim().toUpperCase().replace(/[_\-].*$/,'');
+  if(FUTURES_MAP[b]) {
+    // Currency futures behave as forex minors; agricultural/energy/metals as commodities
+    if(['CL','NG','MCL','HG','PL','PA','ZC','ZW','ZS','LE','GF'].includes(b)) return 'commodity';
+    if(['6B','6E','6J','6A','6C','6S','6M','6N'].includes(b)) return 'forex_minor';
+    return 'index';
+  }
+  if(['EURUSD','GBPUSD','USDJPY','USDCHF','AUDUSD','USDCAD','NZDUSD'].includes(b)) return 'forex_major';
+  if(COMM_MAP[b]) return 'commodity';
+  if(INDEX_MAP[b]) return 'index';
+  if(/^(BTC|ETH|XRP|SOL|DOGE|BNB|ADA|MATIC)/.test(b)) return 'crypto';
+  if(quoteType==='CRYPTOCURRENCY') return 'crypto';
+  if(quoteType==='FUTURE'||quoteType==='INDEX') return 'index';
+  const CCY=['USD','EUR','GBP','JPY','CHF','AUD','CAD','NZD'];
+  if(b.length===6&&CCY.some(c=>b.startsWith(c))&&CCY.some(c=>b.endsWith(c))) return 'forex_minor';
+  return 'stock';
+}
+
+// ── RANGE COMPUTATION ──────────────────────────────────────────────────────
+const BASE_VOL  = {forex_major:.006,forex_minor:.009,index:.012,crypto:.04,commodity:.011,stock:.015};
+const BASE_VMUL = {forex_major:1.0,forex_minor:1.2,index:1.5,crypto:2.2,commodity:1.3,stock:1.2};
+
+function tfMult(m) {
+  if(m<=1)return.45;if(m<=3)return.60;if(m<=5)return.72;if(m<=10)return.88;
+  if(m<=15)return 1.0;if(m<=20)return 1.12;if(m<=30)return 1.28;if(m<=60)return 1.65;
+  if(m<=120)return 2.0;if(m<=240)return 2.6;if(m<=480)return 3.2;return 4.0;
+}
+
+function computeRanges(tfMins, assetType, dailyVol, strategyMult=1.0) {
+  const tm = tfMult(tfMins);
+  const em = tm * strategyMult;   // effective multiplier = timeframe × strategy
+  let vm=BASE_VMUL[assetType]||1.0;
+  if(dailyVol>0){const exp=BASE_VOL[assetType]||.01;const adj=Math.max(.5,Math.min(2.5,dailyVol/exp));vm=vm*.5+adj*vm*.5;}
+  const sn=(v,s=1)=>Math.max(s,Math.round(v/s)*s);
+  const fn=(v,d=2)=>parseFloat(v.toFixed(d));
+  const session=Math.max(2,Math.round(390/Math.max(1,tfMins)));
+  return {
+    _tfMult:tm,_volMult:vm,_strategyMult:strategyMult,_effMult:em,
+    cci:      {period:{min:sn(8*em),max:sn(28*em),step:1},level:{min:sn(70*vm,5),max:sn(140*vm,5),step:5}},
+    rsi:      {period:{min:sn(9*em),max:sn(21*em),step:1}},
+    stoch:    {kPeriod:{min:sn(5*em),max:sn(14*em),step:1},dPeriod:{min:3,max:5,step:1},slowing:{min:3,max:5,step:1}},
+    macd:     {fast:{min:sn(8*em),max:sn(16*em),step:1},slow:{min:sn(18*em),max:sn(32*em),step:1},smooth:{min:7,max:12,step:1}},
+    bb:       {period:{min:sn(15*em),max:sn(30*em),step:1},deviation:{min:fn(Math.max(.5,1.4*vm*.7)),max:fn(Math.min(4,2.5*vm)),step:.1}},
+    atr:      {period:{min:sn(10*em),max:sn(20*em),step:1}},
+    ma:       {period:{min:sn(8*em),max:sn(60*em,5),step:Math.max(1,sn(em*.5))}},
+    adx:      {period:{min:sn(10*em),max:sn(18*em),step:1}},
+    vwap:     {period:{min:sn(session*.5),max:sn(session*2,2),step:Math.max(1,sn(session*.15))}},
+    avwap:    {stdDev:{min:fn(Math.max(.5,.8/vm)),max:fn(Math.min(4,2.5*vm)),step:.25}},
+    psar:     {step:{min:fn(Math.max(.005,.01/vm),3),max:fn(Math.min(.06,.025*vm),3),step:.005},maximum:{min:fn(Math.max(.1,.15/vm)),max:fn(Math.min(.5,.2*vm+.1)),step:.05}},
+    generic:  {period:{min:sn(9*em),max:sn(21*em),step:1}},
+    ichimoku: {tenkan:{min:sn(6*em),max:sn(12*em),step:1},kijun:{min:sn(18*em),max:sn(34*em),step:1},senkou:{min:sn(40*em,2),max:sn(64*em,2),step:2}},
+    kama:     {er:{min:sn(7*em),max:sn(15*em),step:1},short:{min:2,max:4,step:1},long:{min:sn(22*em,2),max:sn(40*em,2),step:2}},
+    wavetrend:{channel:{min:sn(6*em),max:sn(14*em),step:1},average:{min:sn(18*em,2),max:sn(30*em,2),step:2}},
+    stc:      {stoch:{min:sn(8*em),max:sn(14*em),step:1},fast:{min:sn(18*em),max:sn(28*em),step:1},slow:{min:sn(30*em,2),max:sn(52*em,2),step:2}},
+    laguerre: {gamma:{min:.1,max:.9,step:.05}},
+  };
+}
+
+// ── PATCH LIST ─────────────────────────────────────────────────────────────
+function buildPatchList(r, kitFilter=null) {
+  const CCI_ALL  =['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'];
+  const RSI_ALL  =['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'];
+  const STOCH_ALL=['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'];
+  const MACD_ALL =['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'];
+  const BB_ALL   =['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'];
+  const ATR_ALL  =['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'];
+  const MA_ALL   =['Indicators.SMA','Indicators.EMA','Indicators.TEMA'];
+  const ADX_ALL  =['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'];
+  const VWAP_ALL =['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'];
+  const AVWAP_ALL=['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'];
+  const PSAR_ALL =['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'];
+  const all = [
+    {blocks:CCI_ALL,   param:'#Period#',    range:r.cci.period},
+    {blocks:['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],param:'#Level#',range:{min:-r.cci.level.max,max:r.cci.level.max,step:r.cci.level.step}},
+    {blocks:RSI_ALL,   param:'#Period#',    range:r.rsi.period},
+    {blocks:STOCH_ALL, param:'#KPeriod#',   range:r.stoch.kPeriod},
+    {blocks:STOCH_ALL, param:'#DPeriod#',   range:r.stoch.dPeriod},
+    {blocks:STOCH_ALL, param:'#Slowing#',   range:r.stoch.slowing},
+    {blocks:MACD_ALL,  param:'#Fast#',      range:r.macd.fast},
+    {blocks:MACD_ALL,  param:'#Slow#',      range:r.macd.slow},
+    {blocks:MACD_ALL,  param:'#Smooth#',    range:r.macd.smooth},
+    {blocks:BB_ALL,    param:'#Period#',    range:r.bb.period},
+    {blocks:BB_ALL,    param:'#Deviation#', range:r.bb.deviation},
+    {blocks:ATR_ALL,   param:'#Period#',    range:r.atr.period},
+    {blocks:MA_ALL,    param:'#Period#',    range:r.ma.period},
+    {blocks:ADX_ALL,   param:'#Period#',    range:r.adx.period},
+    {blocks:VWAP_ALL,  param:'#VWAPPeriod#',range:r.vwap.period},
+    {blocks:AVWAP_ALL, param:'#StdDevMult#',range:r.avwap.stdDev},
+    {blocks:PSAR_ALL,  param:'#Step#',      range:r.psar.step},
+    {blocks:PSAR_ALL,  param:'#Maximum#',   range:r.psar.maximum},
+    {blocks:['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],param:'#Period#',range:r.generic.period},
+    {blocks:['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],param:'#Period#',range:r.ma.period},
+    {blocks:['Indicators.OSMA'],param:'#FastEMA#',     range:r.macd.fast},
+    {blocks:['Indicators.OSMA'],param:'#SlowEMA#',     range:r.macd.slow},
+    {blocks:['Indicators.OSMA'],param:'#SignalPeriod#',range:r.macd.smooth},
+    {blocks:['Indicators.QQE'],        param:'#RSIPeriod#',   range:r.rsi.period},
+    {blocks:['Indicators.SuperTrend'], param:'#ATRPeriod#',   range:r.atr.period},
+    {blocks:['Indicators.KeltnerChannel'],param:'#Period#',   range:r.atr.period},
+    {blocks:['Indicators.KeltnerChannel'],param:'#Deviation#',range:r.bb.deviation},
+    {blocks:['Indicators.WaveTrend'],  param:'#ChannelLength#',range:r.wavetrend.channel},
+    {blocks:['Indicators.WaveTrend'],  param:'#AverageLength#',range:r.wavetrend.average},
+    {blocks:['Indicators.Ichimoku'],   param:'#TenkanPeriod#',range:r.ichimoku.tenkan},
+    {blocks:['Indicators.Ichimoku'],   param:'#KijunPeriod#', range:r.ichimoku.kijun},
+    {blocks:['Indicators.Ichimoku'],   param:'#SenkouPeriod#',range:r.ichimoku.senkou},
+    {blocks:['Indicators.KAMA'],       param:'#ERPeriod#',    range:r.kama.er},
+    {blocks:['Indicators.KAMA'],       param:'#ShortPeriod#', range:r.kama.short},
+    {blocks:['Indicators.KAMA'],       param:'#LongPeriod#',  range:r.kama.long},
+    {blocks:['Indicators.SchaffTrendCycle'],param:'#StochPeriod#',range:r.stc.stoch},
+    {blocks:['Indicators.SchaffTrendCycle'],param:'#FastPeriod#', range:r.stc.fast},
+    {blocks:['Indicators.SchaffTrendCycle'],param:'#SlowPeriod#', range:r.stc.slow},
+    {blocks:['Indicators.LaguerreRSI'],param:'#Gamma#',       range:r.laguerre.gamma},
+    {blocks:['Indicators.SRPercentRank'],param:'#Length#',    range:r.generic.period},
+    {blocks:['Indicators.SRPercentRank'],param:'#ATRPeriod#', range:r.atr.period},
+  ];
+  if (!kitFilter) return all;
+  return all.filter(p => patchMatchesKit(p, kitFilter));
+}
+
+// ── KIT MATCHING ──────────────────────────────────────────────────────────
+const KIT_ALIASES = {
+  'MTATR': 'ATR',                              // Multi-timeframe ATR
+  'PSARBarHigher': 'ParabolicSAR',
+  'PSARBarLower': 'ParabolicSAR',
+  'WoodiesCCIZeroLineBreakDown': 'CCI',
+  'WoodiesCCIZeroLineBreakUP': 'CCI',
+  'StochFastKDown': 'Stochastic', 'StochFastKUp': 'Stochastic',
+  'StochSlowDChangesDown': 'Stochastic', 'StochSlowDChangesUp': 'Stochastic',
+  'StochSlowDRising': 'Stochastic', 'StochSlowDFalling': 'Stochastic',
+  'StochSlowDHigher': 'Stochastic', 'StochSlowDLower': 'Stochastic',
+  'StochFastKCrossUp': 'Stochastic', 'StochFastKCrossDown': 'Stochastic',
+  'StochSlowDCrossUp': 'Stochastic', 'StochSlowDCrossDown': 'Stochastic',
+};
+
+function patchMatchesKit(patch, kitIndicators) {
+  return patch.blocks.some(b => {
+    const k = b.replace(/^(?:Indicators\.|Stop\/Limit Price (?:Levels|Ranges)\.)/, '');
+    if (kitIndicators.includes(k)) return true;
+    if (kitIndicators.some(ind => k.startsWith(ind))) return true;
+    const aliased = KIT_ALIASES[k];
+    return aliased ? kitIndicators.includes(aliased) : false;
+  });
+}
+
+// ── VOLATILITY REGIME ─────────────────────────────────────────────────────
+// Compara la vol reciente (últimas N velas) vs la distribución histórica.
+// Devuelve: regime ('low'|'normal'|'high'), currentVol, p25, p50, p75
+function computeVolRegime(closes, lookback=4) {
+  if (closes.length < 30) return null;
+  const rets = [];
+  for (let i = 1; i < closes.length; i++) rets.push(Math.log(closes[i]/closes[i-1]));
+  // Rolling window std dev
+  const windowSize = Math.min(lookback, Math.floor(rets.length / 3));
+  if (windowSize < 2) return null;
+  const rolling = [];
+  for (let i = windowSize; i < rets.length; i++) {
+    const slice = rets.slice(i - windowSize, i);
+    const mean = slice.reduce((a,b)=>a+b,0) / slice.length;
+    const v = Math.sqrt(slice.reduce((a,b)=>a+(b-mean)**2,0) / slice.length);
+    rolling.push(v);
+  }
+  if (rolling.length < 5) return null;
+  const sorted = [...rolling].sort((a,b)=>a-b);
+  const pct = (p) => sorted[Math.min(sorted.length-1, Math.floor(p * sorted.length))];
+  const p25 = pct(0.25), p50 = pct(0.50), p75 = pct(0.75);
+  const current = rolling[rolling.length - 1];
+  let regime;
+  if (current < p25) regime = 'low';
+  else if (current > p75) regime = 'high';
+  else regime = 'normal';
+  return { regime, current, p25, p50, p75 };
+}
+
+// ── ZIP UTILITIES ──────────────────────────────────────────────────────────
+function u16(b,o){return b[o]|(b[o+1]<<8)}
+function u32(b,o){return(b[o]|(b[o+1]<<8)|(b[o+2]<<16)|(b[o+3]<<24))>>>0}
+async function inflate(comp){const ds=new DecompressionStream('deflate-raw');const w=ds.writable.getWriter();w.write(comp);w.close();const ch=[];for await(const c of ds.readable)ch.push(c);const tot=ch.reduce((a,c)=>a+c.length,0);const out=new Uint8Array(tot);let off=0;for(const c of ch){out.set(c,off);off+=c.length;}return out;}
+async function deflate(raw){const cs=new CompressionStream('deflate-raw');const w=cs.writable.getWriter();w.write(raw);w.close();const ch=[];for await(const c of cs.readable)ch.push(c);const tot=ch.reduce((a,c)=>a+c.length,0);const out=new Uint8Array(tot);let off=0;for(const c of ch){out.set(c,off);off+=c.length;}return out;}
+const CRC32=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let j=0;j<8;j++)c=c&1?(0xedb88320^(c>>>1)):(c>>>1);t[i]=c;}return(d)=>{let c=0xffffffff>>>0;for(const b of d)c=t[(c^b)&0xff]^(c>>>8);return(c^0xffffffff)>>>0;}})();
+function le16(v){return[v&0xff,(v>>8)&0xff]}
+function le32(v){return[v&0xff,(v>>8)&0xff,(v>>16)&0xff,(v>>>24)&0xff]}
+
+async function extractZipEntry(zipBytes){
+  let eocdOff=-1;
+  for(let i=zipBytes.length-22;i>=Math.max(0,zipBytes.length-65558);i--){if(u32(zipBytes,i)===0x06054b50){eocdOff=i;break;}}
+  if(eocdOff<0)throw new Error('ZIP inválido');
+  const cdOff=u32(zipBytes,eocdOff+16);
+  if(u32(zipBytes,cdOff)!==0x02014b50)throw new Error('ZIP central directory inválido');
+  const method=u16(zipBytes,cdOff+10),compSz=u32(zipBytes,cdOff+20),cdFnLen=u16(zipBytes,cdOff+28);
+  const fn=new TextDecoder().decode(zipBytes.slice(cdOff+46,cdOff+46+cdFnLen));
+  const lfhOff=u32(zipBytes,cdOff+42),lfhFnLen=u16(zipBytes,lfhOff+26),lfhExLen=u16(zipBytes,lfhOff+28);
+  const dataOff=lfhOff+30+lfhFnLen+lfhExLen;
+  const comp=zipBytes.slice(dataOff,dataOff+compSz);
+  const raw=method===0?comp:method===8?await inflate(comp):(()=>{throw new Error(`ZIP method ${method} no soportado`)})();
+  return {filename:fn,raw};
+}
+
+async function buildZip(filename,rawBytes){
+  const fnBytes=new TextEncoder().encode(filename);
+  const comp=await deflate(rawBytes);
+  const crc=CRC32(rawBytes);
+  const lfh=[
+    0x50,0x4b,0x03,0x04,  // signature
+    20,0,                  // version needed
+    0,0,                   // flags
+    8,0,                   // method: DEFLATE
+    0,0,                   // last mod time
+    0,0,                   // last mod date
+    ...le32(crc),
+    ...le32(comp.length),
+    ...le32(rawBytes.length),
+    ...le16(fnBytes.length),
+    ...le16(0),            // extra field length
+    ...fnBytes
+  ];
+  const cdOff=lfh.length+comp.length;
+  const cd=[
+    0x50,0x4b,0x01,0x02,  // signature
+    20,0,                  // version made by
+    20,0,                  // version needed
+    0,0,                   // flags
+    8,0,                   // method: DEFLATE
+    0,0,                   // last mod time
+    0,0,                   // last mod date
+    ...le32(crc),
+    ...le32(comp.length),
+    ...le32(rawBytes.length),
+    ...le16(fnBytes.length),
+    ...le16(0),            // extra field length
+    ...le16(0),            // comment length
+    ...le16(0),            // disk number start
+    ...le16(0),            // internal file attributes
+    ...le32(0),            // external file attributes
+    ...le32(0),            // relative offset of LFH (always 0 — single file)
+    ...fnBytes
+  ];
+  const eocd=[0x50,0x4b,0x05,0x06,0,0,0,0,1,0,1,0,...le32(cd.length),...le32(cdOff),...le16(0)];
+  const total=new Uint8Array(lfh.length+comp.length+cd.length+eocd.length);
+  let off=0;total.set(lfh,off);off+=lfh.length;total.set(comp,off);off+=comp.length;total.set(cd,off);off+=cd.length;total.set(eocd,off);
+  return total;
+}
+
+// ── DEFAULT PARAMS PARSER ────────────────────────────────────────────────
+// Extrae todos los minValue/maxValue/step del config.xml original para
+// poder compararlos con los rangos calibrados. Carga una vez al inicio.
+// Sentinel values -1000001 a -1000004 = "usar default del bloque" en SQX.
+const SENTINEL_VALS = new Set(['-1000001','-1000002','-1000003','-1000004']);
+
+function parseDefaultParams(xmlString) {
+  const result = {};
+  const blockRe = /<Block\b[^>]*\bkey="([^"]*)"[^>]*>([\s\S]*?)<\/Block>/g;
+  let m;
+  while ((m = blockRe.exec(xmlString))) {
+    const blockKey = m[1];
+    const body = m[2];
+    if (!result[blockKey]) result[blockKey] = {};
+    const paramRe = /<Param\b[^>]*\bkey="([^"]*)"[^>]*\/>/g;
+    let p;
+    while ((p = paramRe.exec(body))) {
+      const paramKey = p[1];
+      const tag = p[0];
+      const minM  = tag.match(/\bminValue="([^"]*)"/);
+      const maxM  = tag.match(/\bmaxValue="([^"]*)"/);
+      const stepM = tag.match(/\bstep="([^"]*)"/);
+      // Skip params without min/max (e.g. <Predefined> with defaultValue)
+      // — they would otherwise overwrite the real <Generated> range above.
+      if (!minM && !maxM) continue;
+      result[blockKey][paramKey] = {
+        min:  minM  ? minM[1]  : null,
+        max:  maxM  ? maxM[1]  : null,
+        step: stepM ? stepM[1] : null,
+      };
+    }
+  }
+  return result;
+}
+
+function fmtDefVal(v) {
+  if (v === null || v === undefined) return '—';
+  if (SENTINEL_VALS.has(v)) return '—';
+  return v;
+}
+
+function applyPatchesToXml(xmlString, patches) {
+  let xml = xmlString;
+
+  function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&'); }
+
+  patches.forEach(({blocks, param, range}) => {
+    const escapedParam = escRe(param);
+
+    blocks.forEach(blockKey => {
+      const escapedKey = escRe(blockKey);
+
+      const blockRe = new RegExp(
+        `(<Block\\b[^>]*\\bkey="${escapedKey}"[^>]*>[\\s\\S]*?</Block>)`, 'g'
+      );
+
+      xml = xml.replace(blockRe, blockMatch => {
+        const paramRe = new RegExp(
+          `(<Param\\b(?=[^>]*\\bkey="${escapedParam}")[^/>]*/>)`, 'g'
+        );
+        return blockMatch.replace(paramRe, paramTag =>
+          paramTag
+            .replace(/\bminValue="[^"]*"/, `minValue="${range.min}"`)
+            .replace(/\bmaxValue="[^"]*"/, `maxValue="${range.max}"`)
+            .replace(/\bstep="[^"]*"/,     `step="${range.step}"`)
+        );
+      });
+    });
+  });
+
+  return xml;
+}
+
+// ── VUE APP ────────────────────────────────────────────────────────────────
+function bsgInit() {
+  if (typeof Vue === 'undefined') { setTimeout(bsgInit, 30); return; }
+
+  const {createApp,ref,computed,onMounted} = Vue;
+
+  createApp({
+    setup() {
+      const theme       = ref('light');
+      const activeCat   = ref(Object.keys(SYMBOL_LIST)[0]);
+      const selectedSym = ref(null);
+      const tfLabel     = ref('M15');
+      const histInterval= ref('1d');
+      const histRange   = ref('5y');
+      const strategyMode= ref('day');
+      const activeKit   = ref('');
+      const showDefaults= ref(false);
+      const state       = ref('idle');
+      const assetInfo   = ref({});
+      const ranges      = ref({});
+      const errMsg      = ref('');
+      const defaultParams = ref(null);  // {blockKey: {paramKey: {min,max,step}}}
+      const symSearch   = ref('');
+      const symGridRef  = ref(null);
+
+      const categoryKeys    = computed(() => Object.keys(SYMBOL_LIST));
+      const tfMins          = computed(() => TF_OPTIONS.find(t=>t.label===tfLabel.value)?.mins??15);
+      const uniqueIndicators = computed(() => new Set(tableRows.value.map(r=>r.ind)).size);
+      const strategyModeList = computed(() => Object.values(STRATEGY_MODES));
+      const kitList          = computed(() => Object.values(KITS));
+      const currentStrategy  = computed(() => STRATEGY_MODES[strategyMode.value] || STRATEGY_MODES.day);
+      const currentKit       = computed(() => KITS[activeKit.value] || null);
+      const activeKitIndicators = computed(() => currentKit.value ? currentKit.value.indicators : null);
+
+      // ── Búsqueda de símbolos ──
+      const filteredSymbols = computed(() => {
+        const list = SYMBOL_LIST[activeCat.value] || [];
+        const q = symSearch.value.trim().toLowerCase();
+        if (!q) return list;
+        return list.filter(item =>
+          item.sym.toLowerCase().includes(q) ||
+          item.name.toLowerCase().includes(q)
+        );
+      });
+
+      // ── TFs recomendados según modo ──
+      const recommendedTFs = computed(() => {
+        const sug = currentStrategy.value.suggestedTF;
+        if (sug.endsWith('+')) {
+          const min = sug.slice(0, -1);
+          return TF_OPTIONS.filter(t => t.label >= min).map(t => t.label);
+        }
+        const [lo, hi] = sug.split('-');
+        return TF_OPTIONS.filter(t => t.label >= lo && t.label <= hi).map(t => t.label);
+      });
+
+      // ── Contador de modificados ──
+      const modifiedCount = computed(() => {
+        if (!showDefaults.value) return 0;
+        return tableRows.value.filter(row => {
+          const minChg = row.defMin !== null && String(row.defMin) !== String(row.min);
+          const maxChg = row.defMax !== null && String(row.defMax) !== String(row.max);
+          return minChg || maxChg;
+        }).length;
+      });
+      const modifiedPercent = computed(() =>
+        tableRows.value.length ? Math.round(modifiedCount.value / tableRows.value.length * 100) : 0
+      );
+
+      // ── Bloque "qué se calibró" ──
+      const whatBlock = computed(() => {
+        if (!assetInfo.value || !assetInfo.value.found || !ranges.value._effMult) return null;
+        const info = assetInfo.value;
+        const effMult = ranges.value._effMult;
+        const tfMult  = ranges.value._tfMult || 1;
+        const volMult = ranges.value._volMult || 1;
+        const stratMult = currentStrategy.value.mult;
+        let interpretation = 'alineados con el estándar';
+        if (effMult < 0.85) interpretation = 'más estrechos que el estándar';
+        else if (effMult > 1.5) interpretation = 'más amplios que el estándar';
+        // Comparar vs H1 base (mult=1) → calibración es effMult relativo a 1
+        const calibrationPct = Math.round(effMult * 100);
+        return {
+          dailyVol: (info.dailyVol * 100).toFixed(2),
+          annualVol: (info.annualVol * 100).toFixed(1),
+          tfMult: tfMult.toFixed(2),
+          stratMult: stratMult.toFixed(2),
+          volMult: volMult.toFixed(2),
+          effMult: effMult.toFixed(2),
+          interpretation,
+          calibrationPct,
+        };
+      });
+
+      // ── Cálculo de barras de rango ──
+      function getBarMetrics(row) {
+        const nMin = parseFloat(row.min);
+        const nMax = parseFloat(row.max);
+        if (isNaN(nMin) || isNaN(nMax)) return null;
+        if (nMin === nMax) return { fillLeft: 0, fillWidth: 100, defLeft: null, defWidth: null };
+        const defMin = parseFloat(row.defMin);
+        const defMax = parseFloat(row.defMax);
+        const hasDef = !isNaN(defMin) && !isNaN(defMax);
+        const left  = hasDef ? Math.min(nMin, defMin) : nMin;
+        const right = hasDef ? Math.max(nMax, defMax) : nMax;
+        const span  = right - left || 1;
+        return {
+          fillLeft: ((nMin - left) / span) * 100,
+          fillWidth: ((nMax - nMin) / span) * 100,
+          defLeft: hasDef ? ((defMin - left) / span) * 100 : null,
+          defWidth: hasDef ? ((defMax - defMin) / span) * 100 : null,
+        };
+      }
+      function barStyle(row) {
+        const m = getBarMetrics(row);
+        if (!m) return '';
+        return `left:${m.fillLeft}%;width:${Math.max(2, m.fillWidth)}%`;
+      }
+      function barDefStyle(row) {
+        const m = getBarMetrics(row);
+        if (!m || m.defLeft === null) return '';
+        return `left:${m.defLeft}%;width:${Math.max(1, m.defWidth)}%`;
+      }
+
+      const tableRows = computed(() => {
+        if (!ranges.value.cci) return [];
+        const patches = buildPatchList(ranges.value, activeKitIndicators.value);
+        const seen=new Set(); const rows=[];
+        const dp = defaultParams.value || {};
+        let prevInd = null;
+        patches.forEach(({blocks,param,range}) => {
+          const indLabel = blocks[0].replace(/^Indicators\./,'').replace(/^Stop\/Limit Price (Levels|Ranges)\./,'').replace(/Changes(Down|Up)|Rising|Falling|Higher|Lower|CrossUp|CrossDown|ZeroLine.*/,'').replace(/CrossAbove.*|CrossBelow.*/,'') || blocks[0];
+          const pn = IND_NAME[param]||param;
+          const key = `${indLabel}|${pn}`;
+          if(seen.has(key))return; seen.add(key);
+          // Look up default value from the FIRST block (representative of the group)
+          const def = dp[blocks[0]]?.[param] || null;
+          rows.push({
+            ind:indLabel, param:pn,
+            min:range.min, max:range.max, step:range.step,
+            defMin: def ? def.min  : null,
+            defMax: def ? def.max  : null,
+            defStep:def ? def.step : null,
+            count:blocks.length+' blocks',
+            _isGroupStart: indLabel !== prevInd,
+          });
+          prevInd = indLabel;
+        });
+        return rows;
+      });
+
+      function toggleTheme() {
+        theme.value = theme.value==='light'?'dark':'light';
+        document.documentElement.setAttribute('data-theme',theme.value);
+      }
+      function setTf(label) { tfLabel.value=label; saveConfig(); if(state.value==='ready')analyze(); }
+      function setHistInterval(v) { histInterval.value=v; saveConfig(); if(state.value==='ready')analyze(); }
+      function setHistRange(v)    { histRange.value=v;    saveConfig(); if(state.value==='ready')analyze(); }
+      function setStrategyMode(k) { strategyMode.value=k; saveConfig(); if(state.value==='ready')analyze(); }
+      function setKit(k)          { activeKit.value=k;    saveConfig(); if(state.value==='ready')analyze(); }
+      function selectSymbol(item) { selectedSym.value=item; saveConfig(); analyze(); }
+
+      // ── Preset recomendado (1d / 5y) ──
+      function useRecommended() {
+        histInterval.value = '1d';
+        histRange.value = '5y';
+        saveConfig();
+        toast('Preset aplicado: 1d / 5y', 'info');
+        if (state.value === 'ready') analyze();
+      }
+
+      // ── Quick start (click en ejemplo) ──
+      function quickStart(symRaw, tf, mode) {
+        // Buscar el símbolo en cualquier categoría
+        for (const cat of Object.keys(SYMBOL_LIST)) {
+          const found = SYMBOL_LIST[cat].find(s => s.sym === symRaw);
+          if (found) {
+            activeCat.value = cat;
+            selectedSym.value = found;
+            tfLabel.value = tf;
+            strategyMode.value = mode;
+            saveConfig();
+            analyze();
+            return;
+          }
+        }
+        toast(`Símbolo ${symRaw} no encontrado`, 'error');
+      }
+
+      // ── Toast notifications ──
+      function toast(msg, type='success', title=null) {
+        const container = document.querySelector('.bsg-toast-container');
+        if (!container) return;
+        const el = document.createElement('div');
+        el.className = 'bsg-toast bsg-toast-' + type;
+        const icons = { success: '✓', error: '✕', info: 'ℹ', warn: '⚠' };
+        el.innerHTML = `
+          <span class="bsg-toast-icon" aria-hidden="true">${icons[type] || '•'}</span>
+          <div class="bsg-toast-body">
+            ${title ? `<div class="bsg-toast-title">${title}</div>` : ''}
+            <div class="bsg-toast-msg">${msg}</div>
+          </div>`;
+        container.appendChild(el);
+        requestAnimationFrame(() => el.classList.add('show'));
+        const ttl = type === 'error' ? 6000 : 3500;
+        setTimeout(() => {
+          el.classList.remove('show');
+          setTimeout(() => el.remove(), 300);
+        }, ttl);
+      }
+
+      // ── Scroll shadow on symbol grid ──
+      function updateScrollShadow() {
+        const el = symGridRef.value;
+        if (!el) return;
+        const hasTop = el.scrollTop > 4;
+        const hasBottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+        el.classList.toggle('has-top', hasTop);
+        el.classList.toggle('has-bottom', hasBottom);
+      }
+
+      // ── Export CSV / JSON ──
+      function buildCsv() {
+        const headers = ['indicator','param','min','max','step','def_min','def_max','blocks_count'];
+        const lines = [headers.join(',')];
+        tableRows.value.forEach(r => {
+          const cells = [
+            r.ind, r.param, r.min, r.max, r.step,
+            r.defMin ?? '', r.defMax ?? '',
+            r.count.replace(' blocks','')
+          ].map(c => {
+            const s = String(c).replace(/"/g, '""');
+            return /[,"\n]/.test(s) ? `"${s}"` : s;
+          });
+          lines.push(cells.join(','));
+        });
+        return lines.join('\n');
+      }
+      async function copyToClipboard(text) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch(_){
+          // Fallback
+          const ta = document.createElement('textarea');
+          ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); return true; }
+          catch(e){ return false; }
+          finally { document.body.removeChild(ta); }
+        }
+      }
+      async function exportCSV() {
+        const csv = buildCsv();
+        const ok = await copyToClipboard(csv);
+        if (ok) toast(`Tabla copiada al portapapeles (${tableRows.value.length} filas CSV)`, 'success');
+        else    toast('No se pudo copiar — revisa los permisos del navegador', 'error');
+      }
+      async function exportJSON() {
+        const payload = {
+          symbol: selectedSym.value?.sym,
+          timeframe: tfLabel.value,
+          strategyMode: strategyMode.value,
+          kit: activeKit.value || null,
+          interval: histInterval.value,
+          range: histRange.value,
+          generatedAt: new Date().toISOString(),
+          effMult: ranges.value._effMult,
+          tfMult: ranges.value._tfMult,
+          volMult: ranges.value._volMult,
+          annualVol: assetInfo.value.annualVol,
+          dailyVol: assetInfo.value.dailyVol,
+          volRegime: assetInfo.value.volRegime?.regime || null,
+          parameters: tableRows.value.map(r => ({
+            indicator: r.ind, param: r.param,
+            min: r.min, max: r.max, step: r.step,
+            defMin: r.defMin, defMax: r.defMax, defStep: r.defStep,
+            blocksCount: parseInt(r.count, 10) || 0,
+          })),
+        };
+        const ok = await copyToClipboard(JSON.stringify(payload, null, 2));
+        if (ok) toast(`JSON copiado al portapapeles (${payload.parameters.length} parámetros)`, 'success');
+        else    toast('No se pudo copiar — revisa los permisos del navegador', 'error');
+      }
+
+      // ── localStorage persist ──
+      const CONFIG_KEY = 'bsg.config.v1';
+      function saveConfig() {
+        try {
+          localStorage.setItem(CONFIG_KEY, JSON.stringify({
+            activeCat: activeCat.value,
+            selectedSym: selectedSym.value?.sym || null,
+            tfLabel: tfLabel.value,
+            histInterval: histInterval.value,
+            histRange: histRange.value,
+            strategyMode: strategyMode.value,
+            activeKit: activeKit.value,
+          }));
+        } catch(_) {}
+      }
+      function loadConfig() {
+        try {
+          const raw = localStorage.getItem(CONFIG_KEY);
+          if (!raw) return false;
+          const c = JSON.parse(raw);
+          if (c.activeCat && SYMBOL_LIST[c.activeCat]) activeCat.value = c.activeCat;
+          if (c.tfLabel && TF_OPTIONS.find(t=>t.label===c.tfLabel)) tfLabel.value = c.tfLabel;
+          if (c.histInterval) histInterval.value = c.histInterval;
+          if (c.histRange) histRange.value = c.histRange;
+          if (c.strategyMode && STRATEGY_MODES[c.strategyMode]) strategyMode.value = c.strategyMode;
+          if (c.activeKit !== undefined) activeKit.value = c.activeKit || '';
+          if (c.selectedSym) {
+            for (const cat of Object.keys(SYMBOL_LIST)) {
+              const found = SYMBOL_LIST[cat].find(s => s.sym === c.selectedSym);
+              if (found) { selectedSym.value = found; break; }
+            }
+          }
+          return true;
+        } catch(_) { return false; }
+      }
+
+      async function analyze() {
+        if(!selectedSym.value)return;
+        state.value='loading'; errMsg.value='';
+        try {
+          const info=await fetchAssetInfo(selectedSym.value.sym,selectedSym.value.type, histInterval.value, histRange.value);
+          assetInfo.value=info;
+          ranges.value=computeRanges(tfMins.value,info.assetType,info.dailyVol||0, currentStrategy.value.mult);
+          state.value='ready';
+          // Update scroll shadow after DOM settles
+          await Vue.nextTick();
+          updateScrollShadow();
+        } catch(e){ errMsg.value=e.message; state.value='idle'; }
+      }
+
+      async function download() {
+        state.value='generating'; errMsg.value='';
+        try {
+          const resp=await fetch(BSG_ZIP_URL,{signal:AbortSignal.timeout(15000)});
+          if(!resp.ok) throw new Error(`No se pudo cargar BlockSettings.zip (${resp.status})\nVerifica que el archivo esté en: ${BSG_ZIP_URL}`);
+          const zipBytes=new Uint8Array(await resp.arrayBuffer());
+          const {filename,raw}=await extractZipEntry(zipBytes);
+          const xmlString=new TextDecoder('utf-8').decode(raw);
+          const patches=buildPatchList(ranges.value, activeKitIndicators.value);
+          const modXml=applyPatchesToXml(xmlString,patches);
+          const modBytes=new TextEncoder().encode(modXml);
+          const newZip=await buildZip(filename,modBytes);
+          const sym=selectedSym.value?.sym||'custom';
+          const kitSuffix = activeKit.value ? '_'+activeKit.value : '';
+          const filename2 = `BlockSettings_${sym}_${tfLabel.value}_${strategyMode.value}${kitSuffix}.sqb`;
+          const blob=new Blob([newZip],{type:'application/zip'});
+          const url=URL.createObjectURL(blob);
+          const a=Object.assign(document.createElement('a'),{href:url,download:filename2});
+          document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+          state.value='ready';
+          toast(`<strong>${filename2}</strong><br>${patches.length} patches aplicados · ${tableRows.value.length} parámetros`, 'success', '✓ Descarga completada');
+        } catch(e){
+          errMsg.value=e.message;
+          state.value='ready';
+          toast(e.message.split('\n')[0], 'error', '✕ Error en la descarga');
+        }
+      }
+
+      async function downloadDefault() {
+        errMsg.value='';
+        try {
+          const resp=await fetch(BSG_ZIP_URL,{signal:AbortSignal.timeout(15000)});
+          if(!resp.ok) throw new Error(`No se pudo cargar BlockSettings.zip (${resp.status})`);
+          const data=await resp.arrayBuffer();
+          const blob=new Blob([data],{type:'application/zip'});
+          const url=URL.createObjectURL(blob);
+          const a=Object.assign(document.createElement('a'),{href:url,download:'BlockSettings_Default.sqb'});
+          document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+          toast('<strong>BlockSettings_Default.sqb</strong><br>Plantilla original descargada', 'info', '⬇ Por defecto');
+        } catch(e){
+          errMsg.value=e.message;
+          toast(e.message.split('\n')[0], 'error', '✕ Error');
+        }
+      }
+
+      onMounted(() => {
+        const dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if(dark){theme.value='dark';document.documentElement.setAttribute('data-theme','dark');}
+        // Restaurar última configuración si existe
+        const restored = loadConfig();
+        // Cargar el zip plantilla una vez para tener los valores por defecto disponibles
+        // para el diff. Si falla, simplemente el toggle no mostrará nada.
+        fetch(BSG_ZIP_URL)
+          .then(r => r.ok ? r.arrayBuffer() : null)
+          .then(buf => buf ? extractZipEntry(new Uint8Array(buf)) : null)
+          .then(entry => entry ? new TextDecoder('utf-8').decode(entry.raw) : null)
+          .then(xml => { if (xml) defaultParams.value = parseDefaultParams(xml); })
+          .catch(() => {});
+        // Si había config guardada y símbolo seleccionado, auto-analizar
+        if (restored && selectedSym.value) {
+          // pequeño delay para que defaultParams esté disponible
+          setTimeout(() => analyze(), 100);
+        }
+        // Init scroll shadow tras el primer render
+        Vue.nextTick(() => updateScrollShadow());
+      });
+
+      return {
+        theme,activeCat,selectedSym,tfLabel,histInterval,histRange,strategyMode,activeKit,
+        showDefaults,state,assetInfo,ranges,errMsg,defaultParams,symSearch,symGridRef,
+        categoryKeys,tfMins,tableRows,uniqueIndicators,SYMBOL_LIST,TF_OPTIONS,
+        strategyModeList,kitList,currentStrategy,currentKit,fmtDefVal,SENTINEL_VALS,
+        filteredSymbols,recommendedTFs,modifiedCount,modifiedPercent,whatBlock,
+        toggleTheme,setTf,setHistInterval,setHistRange,setStrategyMode,setKit,
+        selectSymbol,analyze,download,downloadDefault,
+        useRecommended,quickStart,toast,updateScrollShadow,exportCSV,exportJSON,
+        getBarMetrics,barStyle,barDefStyle,
+      };
+    }
+  }).mount('#bsg-app');
+}
+bsgInit();
+</script>
+</body>
+</html>

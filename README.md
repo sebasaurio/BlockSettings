@@ -1,0 +1,181 @@
+# Block Settings Generator — BotPulse Trading
+
+Herramienta standalone (HTML + Vue 3) que calibra los rangos de los bloques del
+**StrategyQuant X AlgoWizard** (`*.sqb`) según el símbolo y timeframe, y produce
+un `.sqb` parcheado listo para importarlo en SQX.
+
+## Contenido
+
+| Archivo | Propósito |
+|---|---|
+| `BlockSettings.html` | Aplicación principal. Doble clic para abrir en el navegador. |
+| `BlockSettings.zip`   | Plantilla de `config.xml` con todos los bloques de SQX. El HTML lo lee, parchea y reempaqueta. |
+| `extracted/config.xml` | XML original extraído del zip (referencia, 21k líneas, 546 bloques). |
+| `extracted/USDJPY_M15_patched.xml` | Ejemplo de salida parcheada (USDJPY M15). |
+| `validate_patcher.mjs` | Test Node que replica la lógica del HTML y verifica el parcheo. |
+
+## Símbolos disponibles (83 en total)
+
+| Categoría | # | Tipo | Mapeo Yahoo |
+|---|---:|---|---|
+| Forex Majors | 7 | forex_major | `=X` |
+| Forex Menores | 17 | forex_minor | `=X` |
+| Futuros | 19 | index/commodity/forex_minor | `=F` |
+| Crypto | 6 | crypto | `-USD` |
+| Índices CFD | 11 | index | `^TICKER` |
+| Materias Primas | 8 | commodity | `=F` (futuros) |
+| Acciones | 15 | stock | ticker sin sufijo |
+
+**Forex Menores nuevos (9)**: NZDCAD, NZDCHF, NZDJPY, AUDJPY, AUDCHF, CADCHF, EURCAD, EURNZD, GBPCAD.
+**Futuros nuevos (8)**: 6B (GBP), 6E (EUR), 6J (JPY), 6A (AUD), 6C (CAD) — currency futures, se clasifican como `forex_minor`; HG (Copper), PL (Platinum), PA (Palladium) — commodities.
+**Índices CFD nuevos (4)**: AUS200 (^AXJO), ESP35 (^IBEX), HK50 (^HSI), EUSTX50 (^STOXX50E).
+**Materias Primas nuevas (3)**: XPDUSD (Palladium), XPTUSD (Platinum), XCUUSD (Copper).
+**Acciones nuevas (8)**: NFLX, AMD, JPM, V, JNJ, KO, DIS, INTC.
+
+Los currency futures (6B/6E/6J/6A/6C) usan el multiplicador de **forex_minor** (volMult=1.20) en vez de index, porque representan pares de divisas en formato futuros.
+
+## Cómo usar
+
+1. **Abre `BlockSettings.html`** en cualquier navegador moderno (Chrome, Edge, Firefox).
+   No requiere servidor web — funciona con `file://` directamente.
+2. **Selecciona categoría y símbolo** (Forex Majors, Forex Menores, Futuros,
+   Crypto, Índices CFD, Materias Primas, Acciones).
+3. **Selecciona timeframe** (M1, M5, M15, M30, H1, H4, D1, W1). El multiplicador
+   temporal (`tfMult`) escala los periodos base.
+4. **Selecciona datos históricos** (Intervalo: 1d / 1wk / 1mo · Periodo: 2y / 5y / 10y / max).
+   Por defecto **1d / 5y** — es el estándar académico y se alinea con la frecuencia
+   que usa SQX internamente. La anualización se ajusta automáticamente:
+   `1d → √252`, `1wk → √52`, `1mo → √12`.
+5. **Selecciona modo de estrategia** (Scalping / Day / Swing / Position). Cada modo
+   aplica un multiplicador propio sobre los periodos base. Ejemplo con USDJPY M15:
+   - **Scalping** (0.5×): CCI 4-14, RSI 5-11, MA 4-30
+   - **Day** (1.0×): CCI 8-28, RSI 9-21, MA 8-60
+   - **Swing** (1.8×): CCI 14-50, RSI 16-38, MA 14-110
+   - **Position** (3.0×): CCI 24-84, RSI 27-63, MA 24-180
+
+   El multiplicador efectivo se muestra en las stats: `effMult = tfMult × strategyMult`.
+6. **(Opcional) Selecciona un kit de indicadores** (Todos / Trend Following / Mean
+   Reversion / Breakout / Volatility). Cada kit filtra los bloques a parchear,
+   útil si solo operas con un subconjunto. Por defecto "Todos".
+7. **Pulsa "🔍 Calcular Rangos"**. La herramienta consulta Yahoo Finance con los
+   parámetros elegidos y ajusta el multiplicador de volatilidad (`volMult`).
+8. **Revisa el badge de régimen de volatilidad** en el banner: indica si la vol
+   actual está por debajo del P25 (baja), entre P25-P75 (normal), o por encima
+   del P75 (alta) del histórico.
+9. **(Opcional) Activa "◉ Comparar con default"** en la cabecera de la tabla
+   para ver los valores originales del BlockSettings.zip lado a lado con los
+   calibrados. Los valores que cambiaron se resaltan en amarillo. Útil para
+   auditar exactamente qué se modificó antes de importar en SQX.
+5. **Revisa la tabla** con los rangos calibrados por indicador y parámetro.
+6. **Pulsa "⬇ Descargar .sqb calibrado"** para obtener el archivo modificado.
+   Se descarga como `BlockSettings_<SYM>_<TF>_<strategy>[_<kit>].sqb` (ej: `BlockSettings_USDJPY_M15_swing_reversion.sqb`).
+7. **Importa en SQX**: en el AlgoWizard → *Blocks* → *Import* → selecciona el `.sqb`.
+
+### Cuándo cambiar el intervalo Yahoo
+
+| Caso | Configuración |
+|---|---|
+| Calibración estándar para SQX builder | `1d / 5y` (default) |
+| Timeframes largos (D1, W1) en índices/commodities | `1wk / 10y` — captura ciclos multi-anuales |
+| Crypto reciente (post-2020) | `1d / 2y` — el histórico pre-2020 es irrelevante |
+| Análisis ultra-largo plazo (forex majors) | `1mo / max` — décadas de historia, ultra-estable |
+| Timeframes M1-M5 intraday | `1d / 5y` — la vol diaria se traduce correctamente al multiplicador |
+
+> 💡 El botón "⬇ Restaurar por defecto" descarga el `BlockSettings.zip` sin
+> modificar, por si quieres volver al estado original.
+
+## Cómo funciona el parcheo
+
+`BlockSettings.zip` contiene un único archivo `config.xml` con todos los bloques
+del catálogo de SQX. Cada bloque tiene `<Param key="#Period#" .../>` (u otro
+placeholder como `#Fast#`, `#KPeriod#`, etc.) con atributos
+`minValue="..."`/`maxValue="..."`/`step="..."`.
+
+El HTML:
+
+1. **Descarga el zip** vía `fetch('./BlockSettings.zip')`.
+2. **Lo descomprime en memoria** (raw deflate con `DecompressionStream`).
+3. **Calcula rangos** en `computeRanges(tfMins, assetType, dailyVol)` con la
+   fórmula `rango = base × tfMult × volMult` y redondeo a step.
+4. **Genera la patch list** en `buildPatchList(ranges)`: 41 reglas que cubren
+   ~118 keys de bloque y 460 parámetros.
+5. **Aplica los parches** con `applyPatchesToXml(xml, patches)`:
+   - Regex `<Block key="..." ...>...</Block>` para localizar el bloque.
+   - Regex `<Param key="#Period#" .../>` para localizar el param dentro.
+   - Reemplaza `minValue`/`maxValue`/`step` con los valores calculados.
+6. **Reempaqueta el zip** (raw deflate + LFH + CD + EOCD) y descarga.
+
+## Calibración de indicadores (rangos M15 por defecto)
+
+| Indicador | Parámetro | Min | Max | Step |
+|---|---|---:|---:|---:|
+| CCI | Period | 8 | 28 | 1 |
+| CCI | Level | -140 | 140 | 5 |
+| RSI | Period | 9 | 21 | 1 |
+| StochFast | K Period | 5 | 14 | 1 |
+| MACD | Fast | 8 | 16 | 1 |
+| MACD | Slow | 18 | 32 | 1 |
+| MACD | Smooth | 7 | 12 | 1 |
+| BollingerBands | Period | 15 | 30 | 1 |
+| BollingerBands | Deviation | 0.98 | 2.5 | 0.1 |
+| ATR | Period | 10 | 20 | 1 |
+| SMA/EMA/TEMA | Period | 8 | 60 | 1 |
+| ADX | Period | 10 | 18 | 1 |
+| VWAP | VWAP Period | 13 | 52 | 4 |
+| AnchoredVWAP | StdDev Mult | 0.8 | 2.5 | 0.25 |
+| ParabolicSAR | Step | 0.01 | 0.025 | 0.005 |
+| Ichimoku | Tenkan | 6 | 12 | 1 |
+| Ichimoku | Kijun | 18 | 34 | 1 |
+| Ichimoku | Senkou | 40 | 64 | 2 |
+| KAMA | ER Period | 7 | 15 | 1 |
+| KAMA | Short | 2 | 4 | 1 |
+| KAMA | Long | 22 | 40 | 2 |
+| WaveTrend | Channel | 6 | 14 | 1 |
+| WaveTrend | Average | 18 | 30 | 2 |
+| SchaffTrendCycle | Stoch Period | 8 | 14 | 1 |
+| LaguerreRSI | Gamma | 0.1 | 0.9 | 0.05 |
+
+Total: **41 parámetros únicos** × ~11 bloques cada uno = ~460 atributos
+`minValue`/`maxValue`/`step` parcheados por descarga.
+
+## Multiplicadores
+
+- **tfMult** (por timeframe): M1=0.45, M5=0.72, M15=1.00, M30=1.28, H1=1.65,
+  H4=2.6, D1=3.2, W1=4.0.
+- **volMult** (por tipo de activo): forex_major=1.0, forex_minor=1.2,
+  index=1.5, crypto=2.2, commodity=1.3, stock=1.2.
+- **Ajuste por volatilidad real** (Yahoo Finance): si la `annualVol` de Yahoo
+  difiere de la `BASE_VOL` esperada, se interpola el `volMult` entre 0.5× y 2.5×.
+
+## Validación
+
+Para verificar que el parcheo sigue funcionando tras cualquier cambio:
+
+```bash
+node validate_patcher.mjs
+```
+
+Salida esperada: lista de indicadores con sus rangos parcheados para
+**8 casos** — USDJPY M15, NZDCAD M15, 6E H1, EURUSD H1, BTCUSD H4, HG H4,
+XAUUSD D1, NFLX D1. Cubre todos los tipos de activo (forex_major, forex_minor,
+crypto, commodity, stock) y todos los timeframes (M15 → D1). El caso USDJPY
+M15 se guarda además en `extracted/USDJPY_M15_patched.xml` para inspección.
+
+## Notas técnicas
+
+- **Sentinales SQX**: `minValue="-1000003"` / `maxValue="-1000004"` significan
+  "no modificar" en SQX. El parcheo los reemplaza por valores reales.
+- **Shift/Chart/ComputedFrom**: no se parchean (params estructurales).
+- **Params de reglas (`Stop/Limit Price Levels/Ranges.*`)**: sí se parchean
+  (ej. `Stop/Limit Price Levels.BollingerBands` con su `#Deviation#`).
+- **Sin servidor**: usa `CompressionStream`/`DecompressionStream` nativos del
+  navegador; no necesita librería externa más allá de Vue 3 (vía CDN).
+- **Privacidad**: la única llamada externa es a Yahoo Finance (dominio
+  `query1.finance.yahoo.com` / `query2.finance.yahoo.com`).
+
+## Disclaimer
+
+Esta herramienta se proporciona con fines informativos y educativos. No
+constituye asesoramiento financiero. La calibración se basa en heurísticas
+estadísticas sobre datos históricos; el rendimiento real puede diferir.
+El trading algorítmico conlleva riesgo sustancial.

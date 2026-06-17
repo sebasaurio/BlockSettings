@@ -1,0 +1,26 @@
+# Claude Code local settings (per-machine, not part of the tool)
+.claude/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs / temp
+*.log
+*.tmp
+*.bak
+
+# Node (validate_patcher.mjs is plain JS, but if we ever add a package.json)
+node_modules/
+npm-debug.log*
+
+# Future: build artifacts / patched outputs that should not be committed
+# extracted/*_patched.xml
