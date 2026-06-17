@@ -42,6 +42,66 @@ function computeRanges(tfMins, assetType, dailyVol=0, strategyMult=1.0) {
   };
 }
 
+function dynStep(baseStep, effMult) {
+  if (effMult > 2.5) return baseStep * 2;
+  return baseStep;
+}
+
+function applyDynamicSteps(r) {
+  const em = r._effMult;
+  const walk = (obj) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj && 'step' in obj) {
+      obj.step = dynStep(obj.step, em);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(r);
+}
+
+function applyConstrainers(r) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (r.stoch?.dPeriod && r.stoch?.kPeriod) {
+    r.stoch.dPeriod.max = clamp(r.stoch.dPeriod.max, 1, r.stoch.kPeriod.max);
+    if (r.stoch.dPeriod.min > r.stoch.dPeriod.max) r.stoch.dPeriod.min = 1;
+  }
+  if (r.macd?.slow && r.macd?.fast) {
+    if (r.macd.slow.min <= r.macd.fast.max) r.macd.slow.min = r.macd.fast.max + r.macd.fast.step;
+    if (r.macd.slow.max <= r.macd.slow.min)  r.macd.slow.max = r.macd.slow.min + 5;
+  }
+  if (r.ichimoku) {
+    if (r.ichimoku.kijun.min <= r.ichimoku.tenkan.max)  r.ichimoku.kijun.min  = r.ichimoku.tenkan.max + r.ichimoku.tenkan.step;
+    if (r.ichimoku.senkou.min <= r.ichimoku.kijun.max)  r.ichimoku.senkou.min = r.ichimoku.kijun.max  + r.ichimoku.kijun.step;
+  }
+  if (r.kama?.long && r.kama?.short) {
+    if (r.kama.long.min <= r.kama.short.max) r.kama.long.min = r.kama.short.max + r.kama.short.step;
+  }
+  if (r.bb?.deviation) {
+    r.bb.deviation.min = clamp(r.bb.deviation.min, 0.5, 4);
+    r.bb.deviation.max = clamp(r.bb.deviation.max, 0.5, 4);
+    if (r.bb.deviation.min >= r.bb.deviation.max) r.bb.deviation.min = 0.5;
+  }
+  if (r.psar?.step && r.psar?.maximum) {
+    if (r.psar.step.max >= r.psar.maximum.min) {
+      r.psar.step.max = Math.max(r.psar.step.min, r.psar.maximum.min - r.psar.step.step);
+    }
+  }
+  const walk = (obj) => {
+    if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj) {
+      if (obj.min >= obj.max) obj.max = obj.min + (obj.step || 1);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith('_')) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(r);
+}
+
 function buildPatchList(r, kitKey=null) {
   const patches = [];
   for (const [indKey, ind] of Object.entries(INDICATORS)) {
@@ -312,6 +372,8 @@ const cases = [
 
 for (const c of cases) {
   const r = computeRanges(c.tf, c.type, 0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
   const patches = buildPatchList(r);
   const mod = applyPatchesToXml(xmlOrig, patches);
 
@@ -376,6 +438,8 @@ for (const c of cases) {
 console.log('\n\n═══ STRATEGY MODE COMPARISON (USDJPY M15, day/forex_major) ═══');
 for (const [key, mode] of Object.entries(STRATEGY_MODES)) {
   const r = computeRanges(15, 'forex_major', 0, mode.mult);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
   console.log(`  ${mode.label.padEnd(12)} sm=${mode.mult}x  effMult=${r._effMult.toFixed(2)}  CCI period: ${r.cci.period.min}-${r.cci.period.max}, RSI: ${r.rsi.period.min}-${r.rsi.period.max}, MA: ${r.ma.period.min}-${r.ma.period.max}`);
 }
 
@@ -383,10 +447,15 @@ for (const [key, mode] of Object.entries(STRATEGY_MODES)) {
 console.log('\n\n═══ KIT FILTER COMPARISON (USDJPY M15) ═══');
 for (const [key, kit] of Object.entries(KITS)) {
   const r = computeRanges(15, 'forex_major', 0, 1.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
   const patches = buildPatchList(r, kit.key);
   const blockKeys = new Set();
   for (const p of patches) for (const b of p.blocks) blockKeys.add(b);
   const indCount = Object.keys(INDICATORS).filter(k => INDICATORS[k].kit?.includes(kit.key)).length;
   console.log(`  ${kit.label.padEnd(20)} ${patches.length} patches  ${blockKeys.size} block keys  (${indCount} indicators in kit)`);
 }
-console.log('  ' + 'Todos (sin kit)'.padEnd(20) + `${buildPatchList(computeRanges(15, 'forex_major', 0, 1.0)).length} patches  118 block keys`);
+const rAll = computeRanges(15, 'forex_major', 0, 1.0);
+applyDynamicSteps(rAll);
+applyConstrainers(rAll);
+console.log('  ' + 'Todos (sin kit)'.padEnd(20) + `${buildPatchList(rAll).length} patches  118 block keys`);
