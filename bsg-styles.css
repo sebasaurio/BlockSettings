@@ -292,6 +292,38 @@ table.bsg-ranges tr:hover td{background:var(--surface2)}
   white-space:nowrap}
 [data-theme="dark"] .bsg-diff-summary{background:#422006;color:#fde68a;border-color:#92400e}
 
+/* ── CALIBRATION HISTORY ───────────────────────────── */
+.bsg-history-card{padding:14px 16px}
+.bsg-history-count{font-size:10px;color:var(--muted);font-weight:600}
+.bsg-history-list{list-style:none;margin:8px 0 0;padding:0;display:flex;
+  flex-direction:column;gap:4px;max-height:340px;overflow-y:auto}
+.bsg-history-item{margin:0}
+.bsg-history-btn{width:100%;display:grid;grid-template-columns:1fr auto auto;
+  align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border);
+  border-radius:6px;background:var(--surface2);cursor:pointer;text-align:left;
+  transition:all .15s;position:relative;font-family:inherit;color:var(--text)}
+.bsg-history-btn:hover{border-color:var(--primary);background:var(--primary-light)}
+.bsg-history-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.bsg-history-sym{font-weight:700;font-size:12px;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bsg-history-meta{display:flex;align-items:center;gap:6px;font-size:10px;
+  color:var(--muted);flex-wrap:wrap}
+.bsg-history-tf{font-family:monospace;background:var(--surface);
+  padding:1px 5px;border-radius:3px;font-weight:600;color:var(--label)}
+.bsg-history-mode{color:var(--label)}
+.bsg-history-kit{color:var(--label)}
+.bsg-history-stats{display:flex;flex-direction:column;align-items:flex-end;
+  gap:1px;font-size:10px;font-family:monospace}
+.bsg-history-eff{font-weight:700;color:var(--primary);font-size:11px}
+.bsg-history-vol{color:var(--label);font-weight:600}
+.bsg-history-ago{color:var(--muted);font-size:9px}
+.bsg-history-remove{position:absolute;top:2px;right:3px;width:18px;height:18px;
+  border:none;background:transparent;color:var(--muted);cursor:pointer;
+  font-size:14px;line-height:1;border-radius:50%;transition:all .15s;
+  display:flex;align-items:center;justify-content:center;opacity:0}
+.bsg-history-btn:hover .bsg-history-remove{opacity:1}
+.bsg-history-remove:hover{background:var(--danger-bg);color:var(--danger)}
+
 /* ── TABLE FILTERS ─────────────────────────────────── */
 .bsg-table-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
   padding:10px 20px 12px;border-bottom:1px solid var(--border);

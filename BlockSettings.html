@@ -408,6 +408,37 @@
 
     </template>
 
+    <!-- ── HISTORIAL DE CALIBRACIONES ── -->
+    <div v-if="calibrationHistory.length" class="bsg-card bsg-history-card">
+      <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between">
+        <span>📜 Historial <span class="bsg-history-count">({{ calibrationHistory.length }})</span></span>
+        <button class="bsg-clear-filters" @click="confirmClearHistory"
+          title="Borrar todo el historial" aria-label="Borrar historial">🗑 Limpiar</button>
+      </div>
+      <ul class="bsg-history-list">
+        <li v-for="entry in calibrationHistory" :key="entry.id" class="bsg-history-item">
+          <button class="bsg-history-btn" @click="restoreCalibration(entry)"
+            :title="'Click para restaurar: ' + entry.sym + ' ' + entry.tf + ' ' + entry.mode">
+            <div class="bsg-history-main">
+              <span class="bsg-history-sym">{{ entry.sym }}</span>
+              <span class="bsg-history-meta">
+                <span class="bsg-history-tf">{{ entry.tf }}</span>
+                <span class="bsg-history-mode">{{ STRATEGY_MODES[entry.mode]?.icon }} {{ entry.mode }}</span>
+                <span v-if="entry.kit" class="bsg-history-kit">{{ KITS[entry.kit]?.icon }} {{ entry.kit }}</span>
+              </span>
+            </div>
+            <div class="bsg-history-stats">
+              <span class="bsg-history-eff">{{ entry.effMult.toFixed(2) }}×</span>
+              <span class="bsg-history-vol">{{ (entry.annualVol*100).toFixed(0) }}%</span>
+              <span class="bsg-history-ago">{{ historyAgo(entry.ts) }}</span>
+            </div>
+            <button class="bsg-history-remove" @click.stop="removeFromHistory(entry.id)"
+              title="Quitar del historial" aria-label="Quitar entrada">×</button>
+          </button>
+        </li>
+      </ul>
+    </div>
+
   </div><!-- /right -->
 
 </div><!-- /bsg-main -->
@@ -1368,6 +1399,96 @@ function bsgInit() {
           }));
         } catch(_) {}
       }
+
+      // ── HISTORIAL DE CALIBRACIONES ──
+      // Cada analisis exitoso se guarda como entrada en localStorage.
+      // Permite restaurar una calibracion anterior con un click (usa el
+      // cache de Yahoo, sin re-fetch).
+      const HISTORY_KEY  = 'bsg.history.v1';
+      const HISTORY_MAX  = 20;   // maximo de entradas guardadas
+      const calibrationHistory = ref([]);
+
+      function loadHistory() {
+        try {
+          const raw = localStorage.getItem(HISTORY_KEY);
+          if (!raw) return [];
+          const arr = JSON.parse(raw);
+          return Array.isArray(arr) ? arr : [];
+        } catch(_) { return []; }
+      }
+
+      function saveHistoryList(list) {
+        try {
+          // Mantener solo las N mas recientes
+          const trimmed = list.slice(0, HISTORY_MAX);
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+        } catch(_) {}
+      }
+
+      function addToHistory(entry) {
+        // Dedup: si ya existe una entrada identica en los ultimos 5s, no agregar
+        const recent = calibrationHistory.value[0];
+        if (recent &&
+            recent.sym === entry.sym && recent.tf === entry.tf &&
+            recent.mode === entry.mode && recent.kit === entry.kit &&
+            (Date.now() - recent.ts) < 5000) {
+          return;
+        }
+        calibrationHistory.value = [entry, ...calibrationHistory.value].slice(0, HISTORY_MAX);
+        saveHistoryList(calibrationHistory.value);
+      }
+
+      function removeFromHistory(id) {
+        calibrationHistory.value = calibrationHistory.value.filter(e => e.id !== id);
+        saveHistoryList(calibrationHistory.value);
+      }
+
+      function clearHistory() {
+        calibrationHistory.value = [];
+        saveHistoryList(calibrationHistory.value);
+      }
+
+      function restoreCalibration(entry) {
+        // Buscar el simbolo en cualquier categoria
+        for (const cat of Object.keys(SYMBOL_LIST)) {
+          const found = SYMBOL_LIST[cat].find(s => s.sym === entry.sym);
+          if (found) {
+            activeCat.value = cat;
+            selectedSym.value = found;
+            break;
+          }
+        }
+        tfLabel.value = entry.tf;
+        strategyMode.value = entry.mode;
+        activeKit.value = entry.kit || '';
+        if (entry.interval) histInterval.value = entry.interval;
+        if (entry.range) histRange.value = entry.range;
+        saveConfig();
+        analyze();  // usa cache si esta disponible
+        toast(`Calibracion restaurada: ${entry.sym} ${entry.tf} ${entry.mode}`, 'info', '↩ Historial');
+      }
+
+      // Tiempo relativo en español para las entradas del historial
+      function historyAgo(ts) {
+        const diff = Date.now() - ts;
+        const s = Math.floor(diff / 1000);
+        if (s < 60)   return 'ahora';
+        const m = Math.floor(s / 60);
+        if (m < 60)   return `${m}m`;
+        const h = Math.floor(m / 60);
+        if (h < 24)   return `${h}h`;
+        const d = Math.floor(h / 24);
+        if (d < 30)   return `${d}d`;
+        const mo = Math.floor(d / 30);
+        return `${mo}mes`;
+      }
+
+      function confirmClearHistory() {
+        if (confirm(`¿Borrar las ${calibrationHistory.value.length} entradas del historial?`)) {
+          clearHistory();
+          toast('Historial borrado', 'info');
+        }
+      }
       function loadConfig() {
         try {
           const raw = localStorage.getItem(CONFIG_KEY);
@@ -1397,6 +1518,27 @@ function bsgInit() {
           assetInfo.value=info;
           ranges.value=computeRanges(tfMins.value,info.assetType,info.dailyVol||0, currentStrategy.value.mult);
           state.value='ready';
+          // Guardar en historial (solo si tenemos datos de Yahoo, no defaults)
+          if (info.found) {
+            addToHistory({
+              id: Date.now() + ':' + Math.random().toString(36).slice(2,8),
+              ts: Date.now(),
+              sym: selectedSym.value.sym,
+              name: selectedSym.value.name,
+              type: selectedSym.value.type,
+              tf: tfLabel.value,
+              mode: strategyMode.value,
+              kit: activeKit.value,
+              interval: histInterval.value,
+              range: histRange.value,
+              annualVol: info.annualVol,
+              dailyVol: info.dailyVol,
+              volRegime: info.volRegime?.regime || null,
+              effMult: ranges.value._effMult,
+              tfMult: ranges.value._tfMult,
+              volMult: ranges.value._volMult,
+            });
+          }
           // Update scroll shadow after DOM settles
           await Vue.nextTick();
           updateScrollShadow();
@@ -1451,6 +1593,8 @@ function bsgInit() {
       onMounted(() => {
         const dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
         if(dark){theme.value='dark';document.documentElement.setAttribute('data-theme','dark');}
+        // Cargar historial de calibraciones
+        calibrationHistory.value = loadHistory();
         // Restaurar última configuración si existe
         const restored = loadConfig();
         // Cargar el zip plantilla una vez para tener los valores por defecto disponibles
@@ -1475,12 +1619,14 @@ function bsgInit() {
         showDefaults,state,assetInfo,ranges,errMsg,defaultParams,symSearch,symGridRef,
         tableFilter,showOnlyModified,filteredTableRows,
         categoryKeys,tfMins,tableRows,uniqueIndicators,SYMBOL_LIST,TF_OPTIONS,
+        STRATEGY_MODES,KITS,
         strategyModeList,kitList,currentStrategy,currentKit,fmtDefVal,SENTINEL_VALS,
         filteredSymbols,recommendedTFs,modifiedCount,modifiedPercent,whatBlock,
         toggleTheme,setTf,setHistInterval,setHistRange,setStrategyMode,setKit,
         selectSymbol,analyze,download,downloadDefault,
         useRecommended,quickStart,toast,updateScrollShadow,exportCSV,exportJSON,
         getBarMetrics,barStyle,barDefStyle,clearTableFilters,isRowModified,
+        calibrationHistory,restoreCalibration,removeFromHistory,historyAgo,confirmClearHistory,
       };
     }
   }).mount('#bsg-app');
