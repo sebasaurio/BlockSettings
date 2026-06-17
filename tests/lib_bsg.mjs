@@ -246,7 +246,7 @@ export function toYahooSym(raw) {
 export function classifySym(raw, quoteType) {
   const b = raw.trim().toUpperCase().replace(/[_\-].*$/,'');
   if (FUTURES_MAP[b]) {
-    if (['CL','NG','MCL','HG','PL','PA','ZC','ZW','ZS','LE','GF'].includes(b)) return 'commodity';
+    if (['CL','NG','MCL','HG','PL','PA','GC','SI','ZC','ZW','ZS','LE','GF'].includes(b)) return 'commodity';
     if (['6B','6E','6J','6A','6C','6S','6M','6N'].includes(b)) return 'forex_minor';
     return 'index';
   }

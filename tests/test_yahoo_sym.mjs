@@ -110,13 +110,10 @@ t('6E → forex_minor (currency future)', () => assert.equal(classifySym('6E'), 
 t('6B → forex_minor', () => assert.equal(classifySym('6B'), 'forex_minor'));
 t('6J → forex_minor', () => assert.equal(classifySym('6J'), 'forex_minor'));
 
-// ── Commodity futures (CL, GC) → commodity
+// ── Commodity futures (CL, GC, SI) → commodity
 t('CL → commodity', () => assert.equal(classifySym('CL'), 'commodity'));
-// NOTE: production code at BlockSettings.html:952 lists GC under FUTURES_MAP
-// but classifySym only treats CL/NG/MCL/HG/PL/PA/ZC/ZW/ZS/LE/GF as commodity.
-// Gold (GC) and Silver (SI) futures fall through to 'index'. Documenting
-// the actual (likely-buggy) behavior so the test pins the current shape.
-t('GC → index (production bug: gold future misclassified as index)', () => assert.equal(classifySym('GC'), 'index'));
+t('GC → commodity (gold future)', () => assert.equal(classifySym('GC'), 'commodity'));
+t('SI → commodity (silver future)', () => assert.equal(classifySym('SI'), 'commodity'));
 t('HG → commodity', () => assert.equal(classifySym('HG'), 'commodity'));
 t('NG → commodity', () => assert.equal(classifySym('NG'), 'commodity'));
 
