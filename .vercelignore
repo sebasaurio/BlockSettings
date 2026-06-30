@@ -1,0 +1,15 @@
+# Artefactos de dev — el navegador NO los carga en runtime.
+# La app (index.html) solo necesita: index.html, bsg-styles.css, BlockSettings.zip.
+
+# Tests Node-only (no se ejecutan en el navegador)
+tests/
+
+# XML de salida del calibrador (4.4 MB de artefactos)
+extracted/
+
+# Carpetas per-máquina
+.git/
+.claude/
+
+# Documentación (no se sirve al usuario)
+*.md
