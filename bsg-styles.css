@@ -196,13 +196,6 @@ table.bsg-ranges tr:hover td{background:var(--surface2)}
 .bsg-stat-val{font-size:20px;font-weight:800;color:var(--primary)}
 .bsg-stat-lbl{font-size:10px;color:var(--muted);margin-top:3px}
 
-/* ── DISCLAIMER ─────────────────────────────────────── */
-.bsg-disclaimer{max-width:1200px;margin:0 auto 32px;padding:0 20px}
-.bsg-disclaimer-inner{background:var(--surface);border:1px solid var(--border);
-  border-radius:var(--rsm);padding:14px 18px;font-size:11px;
-  color:var(--muted);line-height:1.6;text-align:justify}
-.bsg-disclaimer-inner strong{color:var(--text)}
-
 /* ── HEADER ────────────────────────────────────────── */
 .bsg-header{background:var(--surface);border-bottom:1px solid var(--border);
   padding:14px 20px;box-shadow:var(--shadow)}

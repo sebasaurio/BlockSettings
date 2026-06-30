@@ -1,4 +1,4 @@
-# Block Settings Generator — BotPulse Trading
+# Block Settings Generator — Block Constructor
 
 Herramienta standalone (HTML + Vue 3) que calibra los rangos de los bloques del
 **StrategyQuant X AlgoWizard** (`*.sqb`) según el símbolo y timeframe, y produce
@@ -192,10 +192,3 @@ Ver `tests/README.md` para detalle completo.
   navegador; no necesita librería externa más allá de Vue 3 (vía CDN).
 - **Privacidad**: la única llamada externa es a Yahoo Finance (dominio
   `query1.finance.yahoo.com` / `query2.finance.yahoo.com`).
-
-## Disclaimer
-
-Esta herramienta se proporciona con fines informativos y educativos. No
-constituye asesoramiento financiero. La calibración se basa en heurísticas
-estadísticas sobre datos históricos; el rendimiento real puede diferir.
-El trading algorítmico conlleva riesgo sustancial.
