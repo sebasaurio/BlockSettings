@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Block Settings Generator — BotPulse Trading</title>
 <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script src="/api/config.js"></script>
 <link rel="stylesheet" href="bsg-styles.css">
 </head>
 <body>
@@ -477,14 +478,24 @@
 // Para servidor web cambiar a una URL absoluta (p.ej. '/wp-content/uploads/2026/06/BlockSettings.zip').
 const BSG_ZIP_URL = './BlockSettings.zip';
 
-// CORS proxy para evitar bloqueos del navegador al llamar a Yahoo desde localhost.
-// Opciones:
-//   'https://corsproxy.io/?'                  (rápido, sin registro)
-//   'https://api.allorigins.win/raw?url='     (alternativa, a veces más lenta)
-//   'https://cors.sh/?'                       (otra alternativa)
-// Ponlo a '' (vacío) cuando sirvas la página desde un dominio real con CORS
-// configurado, o cuando uses tu propio backend proxy (opción 2 recomendada en prod).
-const CORS_PROXY = 'https://corsproxy.io/?';
+// ── CORS PROXY ──────────────────────────────────────────────────────────────
+// Resolución de proxy (en orden de precedencia):
+//   1. window.__BSG_CONFIG__.proxyMode (inyectado por /api/config.js desde
+//      la env var BSG_PROXY_MODE en Vercel). Valores: 'local' | 'external' | 'auto'.
+//   2. Si /api/config.js no cargó (caso file:// o local sin server), fallback 'auto'.
+//   3. Modo 'auto': HTTPS → local (/api/yahoo), resto → external (corsproxy.io).
+//   4. Modo 'local': siempre /api/yahoo (requiere deploy en Vercel u otro host
+//      que sirva la función serverless; desde file:// va a fallar).
+//   5. Modo 'external': siempre corsproxy.io (útil si querés mantener el
+//      comportamiento anterior sin depender del proxy local).
+//
+// Para forzar un modo en Vercel: Project Settings → Environment Variables
+// → agregar BSG_PROXY_MODE=local (o external, o auto).
+const BSG_PROXY_MODE = (typeof window !== 'undefined' && window.__BSG_CONFIG__ && window.__BSG_CONFIG__.proxyMode) || 'auto';
+const LOCAL_PROXY    = (BSG_PROXY_MODE === 'local' || (BSG_PROXY_MODE === 'auto' && (typeof window === 'undefined' || window.location.protocol === 'https:')))
+  ? '/api/yahoo'
+  : null;
+const CORS_PROXY     = LOCAL_PROXY ? null : 'https://corsproxy.io/?';
 
 // ── DATOS ──────────────────────────────────────────────────────────────────
 const SYMBOL_LIST = {
@@ -918,9 +929,11 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
   for (const host of ['query1','query2']) {
     try {
       const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`;
-      const url = CORS_PROXY
-        ? CORS_PROXY + encodeURIComponent(yahooUrl)
-        : yahooUrl;
+      const url = LOCAL_PROXY
+        ? `${LOCAL_PROXY}?url=${encodeURIComponent(yahooUrl)}`
+        : CORS_PROXY
+          ? CORS_PROXY + encodeURIComponent(yahooUrl)
+          : yahooUrl;
       const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
       if (!r.ok) continue;
       const j = await r.json();

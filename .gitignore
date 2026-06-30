@@ -24,3 +24,6 @@ npm-debug.log*
 
 # Future: build artifacts / patched outputs that should not be committed
 # extracted/*_patched.xml
+
+# Vercel CLI local metadata
+.vercel/
