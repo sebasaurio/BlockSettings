@@ -2166,7 +2166,7 @@ function useUI(cfg, cal, asset, history) {
   };
 }
 
-function useDownload(cfg, cal, asset, table, overrides=null) {
+function useDownload(cfg, cal, asset, table, ui, overrides=null) {
   function buildCsv() {
     const headers = ['indicator','param','min','max','step','def_min','def_max','blocks_count'];
     const lines = [headers.join(',')];
@@ -2184,7 +2184,7 @@ function useDownload(cfg, cal, asset, table, overrides=null) {
     return lines.join('\n');
   }
 
-  async function exportCSV(ui) {
+  async function exportCSV() {
     const csv = buildCsv();
     const n = table.filteredTableRows.value.length;
     const ok = await ui.copyToClipboard(csv);
@@ -2192,7 +2192,7 @@ function useDownload(cfg, cal, asset, table, overrides=null) {
     else    ui.toast('No se pudo copiar — revisa los permisos del navegador', 'error');
   }
 
-  async function exportJSON(ui) {
+  async function exportJSON() {
     const payload = {
       symbol: cfg.selectedSym.value?.sym,
       timeframe: cfg.tfLabel.value,
@@ -2220,7 +2220,7 @@ function useDownload(cfg, cal, asset, table, overrides=null) {
     else    ui.toast('No se pudo copiar — revisa los permisos del navegador', 'error');
   }
 
-  async function download(ui) {
+  async function download() {
     asset.state.value = 'generating';
     asset.errMsg.value = '';
     try {
@@ -2270,7 +2270,7 @@ function useDownload(cfg, cal, asset, table, overrides=null) {
     }
   }
 
-  async function downloadDefault(ui) {
+  async function downloadDefault() {
     asset.errMsg.value = '';
     try {
       const resp = await fetch(BSG_ZIP_URL, { signal: AbortSignal.timeout(15000) });
@@ -2310,7 +2310,7 @@ function bsgInit() {
       const overrides= useOverrides();                        // F1.4
       const table    = useTable(cfg, cal, asset, overrides); // F1.4
       const ui       = useUI(cfg, cal, asset, history);
-      const download = useDownload(cfg, cal, asset, table, overrides); // F1.4
+      const download = useDownload(cfg, cal, asset, table, ui, overrides); // F1.4
       const presets  = usePresets(cfg, cal, asset, table);   // F1.2
       const preview  = usePreview(asset, overrides);          // F1.3+F1.4
 
@@ -2560,7 +2560,7 @@ function bsgInit() {
         onOverrideChange, onResetRowOverride, onResetAllOverrides,
         // download
         analyze, download: download.download, downloadDefault: download.downloadDefault,
-        exportCSV: () => download.exportCSV(ui), exportJSON: () => download.exportJSON(ui),
+        exportCSV: download.exportCSV, exportJSON: download.exportJSON,
         // consts del template
         SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, KITS, INDICATORS,
         fmtDefVal, SENTINEL_VALS,
