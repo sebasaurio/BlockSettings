@@ -6,6 +6,8 @@
 <title>Block Settings Generator — Block Constructor</title>
 <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
 <script src="/api/config.js"></script>
+<!-- F3.1: constantes en archivo único. Fuente de verdad: data/bsg-data.mjs -->
+<script src="./data/bsg-data.js"></script>
 <link rel="stylesheet" href="bsg-styles.css">
 </head>
 <body>
@@ -48,7 +50,7 @@
           <button v-for="item in filteredSymbols" :key="item.sym"
             class="bsg-chip" :class="{selected: selectedSym?.sym===item.sym}"
             @click="selectSymbol(item)"
-            :title="item.name"
+            :title="item.name + (item.custom ? ' (⭐ custom)' : '')"
             :aria-label="item.name + ' (' + item.sym + ')'"
             :aria-pressed="selectedSym?.sym===item.sym">
             {{ item.sym }}
@@ -56,6 +58,18 @@
         </template>
         <div v-else class="bsg-sym-empty">Sin coincidencias para «{{ symSearch }}»</div>
       </div>
+      <!-- F1.1: añadir símbolo personalizado (ticker libre) -->
+      <form @submit.prevent="onAddCustom" style="display:flex;gap:6px;margin-top:8px">
+        <input v-model="customInput" type="text" maxlength="15"
+          class="bsg-search" style="margin-bottom:0"
+          placeholder="⭐ Ticker libre (ej: AAPL, NQ=F, BTC-USD)"
+          aria-label="Ticker personalizado" />
+        <button type="submit" class="bsg-preset-btn" style="margin:0;padding:7px 12px"
+          :disabled="customBusy"
+          aria-label="Añadir ticker personalizado">
+          {{ customBusy ? '…' : '+' }}
+        </button>
+      </form>
     </div>
 
     <!-- Timeframe -->
@@ -116,29 +130,31 @@
       </div>
     </div>
 
-    <!-- Kit de indicadores -->
+    <!-- Kit de indicadores (F1.5.a: multi-kit) -->
     <div class="bsg-card">
-      <div class="bsg-card-title">📦 Kit de indicadores</div>
-      <div style="display:flex;flex-direction:column;gap:5px" role="radiogroup" aria-label="Kit de indicadores">
-        <button class="bsg-kit-btn" :class="{active: activeKit===''}"
-          @click="setKit('')"
-          :aria-label="'Kit todos los indicadores sin filtro'"
-          :aria-pressed="activeKit===''">
+      <div class="bsg-card-title">📦 Kit de indicadores <span style="font-size:10px;color:var(--muted);font-weight:400">(multi-selección)</span></div>
+      <div style="display:flex;flex-direction:column;gap:5px" role="group" aria-label="Kit de indicadores">
+        <button class="bsg-kit-btn" :class="{active: activeKit.length===0}"
+          @click="clearKits"
+          :aria-label="'Todos los indicadores sin filtro'"
+          :aria-pressed="activeKit.length===0">
           <span class="bsg-kit-icon" aria-hidden="true">🎛</span>
           <span>Todos (sin filtro)</span>
         </button>
         <button v-for="k in kitList" :key="k.key"
-          class="bsg-kit-btn" :class="{active: activeKit===k.key}"
-          @click="setKit(k.key)"
+          class="bsg-kit-btn" :class="{active: activeKit.includes(k.key)}"
+          @click="toggleKit(k.key)"
           :title="k.desc"
           :aria-label="'Kit ' + k.label"
-          :aria-pressed="activeKit===k.key">
+          :aria-pressed="activeKit.includes(k.key)">
           <span class="bsg-kit-icon" aria-hidden="true">{{ k.icon }}</span>
           <span>{{ k.label }}</span>
+          <span v-if="activeKit.includes(k.key)" class="bsg-kit-check" aria-hidden="true">✓</span>
         </button>
       </div>
-      <div v-if="activeKit" style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5">
-        {{ currentKit.desc }}
+      <div v-if="activeKit.length" style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5">
+        <strong>{{ activeKit.length }} kit{{ activeKit.length === 1 ? '' : 's' }} activo{{ activeKit.length === 1 ? '' : 's' }}:</strong>
+        {{ activeKit.map(k => KITS[k]?.label).join(' + ') }}
       </div>
     </div>
 
@@ -225,8 +241,8 @@
             <strong>{{ selectedSym?.name || selectedSym?.sym }}</strong>
             &nbsp;·&nbsp; TF: <strong>{{ tfLabel }}</strong>
             &nbsp;·&nbsp; Modo: <strong>{{ currentStrategy.icon }} {{ currentStrategy.label }}</strong>
-            <template v-if="activeKit">
-              &nbsp;·&nbsp; Kit: <strong>{{ currentKit.icon }} {{ currentKit.label }}</strong>
+            <template v-if="activeKit.length">
+              &nbsp;·&nbsp; Kit: <strong>{{ activeKit.map(k => KITS[k]?.icon + KITS[k]?.label).join(' + ') }}</strong>
             </template>
           </span>
           <span v-if="assetInfo.volRegime" class="bsg-regime-badge" :class="'bsg-regime-' + assetInfo.volRegime.regime"
@@ -291,6 +307,18 @@
               :title="'Valores que difieren del default'">
               {{ modifiedCount }} / {{ filteredTableRows.length }} modificados · {{ modifiedPercent }}%
             </span>
+            <span v-if="overrideCount > 0" class="bsg-diff-summary bsg-overrides-badge"
+              :title="'Overrides manuales activos'">
+              ✎ {{ overrideCount }} override{{ overrideCount === 1 ? '' : 's' }}
+              <button class="bsg-row-reset" @click="onResetAllOverrides"
+                title="Borrar todos los overrides" style="margin-left:6px">↺</button>
+            </span>
+            <button class="bsg-toggle-btn" :class="{active: editMode}"
+              @click="editMode = !editMode"
+              :title="editMode ? 'Salir del modo edición' : 'Activar edición manual de rangos'"
+              aria-label="Editar rangos manualmente">
+              {{ editMode ? '✎' : '✎' }} Editar
+            </button>
             <button class="bsg-toggle-btn" :class="{active: showDefaults}"
               @click="showDefaults = !showDefaults"
               :disabled="!defaultParams"
@@ -352,12 +380,22 @@
                 </td>
               </tr>
               <tr v-for="(row, i) in filteredTableRows" :key="i"
-                :class="{'group-start': row._isGroupStart}">
-                <td><span class="bsg-ind-name">{{ row.ind }}</span></td>
+                :class="{'group-start': row._isGroupStart, 'bsg-overridden': isRowOverridden(row)}">
+                <td>
+                  <span class="bsg-ind-name">{{ row.ind }}</span>
+                  <button v-if="isRowOverridden(row)" class="bsg-row-reset"
+                    @click="onResetRowOverride(row)" title="Restaurar rango calculado">
+                    ↺
+                  </button>
+                </td>
                 <td><span class="bsg-param-name">{{ row.param }}</span></td>
                 <td>
                   <div class="bsg-bar-wrap">
-                    <span class="bsg-bar-val" :class="{'bsg-changed': showDefaults && String(row.defMin) !== String(row.min) && row.defMin !== null}">
+                    <input v-if="editMode" type="number" class="bsg-override-input"
+                      :value="row.min" step="any"
+                      @change="onOverrideChange(row, 'min', $event.target.value)"
+                      :title="'Override min — original: ' + row.defMin" />
+                    <span v-else class="bsg-bar-val" :class="{'bsg-changed': showDefaults && String(row.defMin) !== String(row.min) && row.defMin !== null}">
                       {{ row.min }}
                     </span>
                     <div class="bsg-bar-track" v-if="getBarMetrics(row)">
@@ -374,7 +412,11 @@
                 </td>
                 <td>
                   <div class="bsg-bar-wrap">
-                    <span class="bsg-bar-val" :class="{'bsg-changed': showDefaults && String(row.defMax) !== String(row.max) && row.defMax !== null}">
+                    <input v-if="editMode" type="number" class="bsg-override-input"
+                      :value="row.max" step="any"
+                      @change="onOverrideChange(row, 'max', $event.target.value)"
+                      :title="'Override max — original: ' + row.defMax" />
+                    <span v-else class="bsg-bar-val" :class="{'bsg-changed': showDefaults && String(row.defMax) !== String(row.max) && row.defMax !== null}">
                       {{ row.max }}
                     </span>
                   </div>
@@ -384,7 +426,13 @@
                     {{ fmtDefVal(row.defMax) }}
                   </span>
                 </td>
-                <td><span class="bsg-step-val">{{ row.step }}</span></td>
+                <td>
+                  <input v-if="editMode" type="number" class="bsg-override-input bsg-step-input"
+                    :value="row.step" step="any" min="0.001"
+                    @change="onOverrideChange(row, 'step', $event.target.value)"
+                    title="Override step" />
+                  <span v-else class="bsg-step-val">{{ row.step }}</span>
+                </td>
                 <td>
                   <details class="bsg-blocks-details"
                     :title="'Click para ver los ' + row.blocks.length + ' bloques SQX afectados'">
@@ -404,6 +452,58 @@
         <div v-if="showDefaults && defaultParams" style="padding:8px 20px 12px;font-size:10px;color:var(--muted);line-height:1.5">
           <strong style="color:var(--label)">Resaltado en amarillo</strong> = valor distinto al default.
           <strong>—</strong> = sentinel SQX (-1000001 a -1000004) que significa "usar rango por defecto del bloque".
+        </div>
+      </div>
+
+      <!-- F1.3: Vista previa del XML que SQX va a recibir -->
+      <div class="bsg-card bsg-preview-card">
+        <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer"
+          @click="preview.expanded.value = !preview.expanded.value">
+          <span>
+            🔍 Vista previa del XML
+            <span v-if="preview.summary.value" style="font-size:10px;color:var(--muted);font-weight:400;margin-left:6px">
+              · {{ preview.summary.value.modifiedLines }} / {{ preview.summary.value.totalLines }} bloques modificados
+            </span>
+          </span>
+          <span style="display:flex;gap:6px;align-items:center">
+            <button class="bsg-toggle-btn" @click.stop="onRefreshPreview"
+              :disabled="preview.loading.value"
+              :aria-label="preview.loading.value ? 'Generando preview' : 'Refrescar preview'">
+              {{ preview.loading.value ? '⏳' : '🔄' }} Refrescar
+            </button>
+            <span style="color:var(--muted);font-size:12px">{{ preview.expanded.value ? '▾' : '▸' }}</span>
+          </span>
+        </div>
+        <div v-if="preview.expanded.value" style="padding:12px 20px 16px">
+          <div v-if="preview.previewIssues.value.length" class="bsg-err-box" style="margin-bottom:10px">
+            <strong>{{ preview.previewIssues.value.length }} problema(s) detectado(s):</strong>
+            <div style="margin-top:6px;font-family:monospace;font-size:10px;white-space:pre-wrap">
+              {{ preview.previewIssues.value.slice(0, 8).join('\n') }}
+              <span v-if="preview.previewIssues.value.length > 8">
+                … y {{ preview.previewIssues.value.length - 8 }} más
+              </span>
+            </div>
+          </div>
+          <div v-else-if="!preview.diffSnippet.value.length" style="font-size:11px;color:var(--muted);text-align:center;padding:14px;font-style:italic">
+            Pulsa <strong>🔄 Refrescar</strong> para generar la vista previa del XML.
+          </div>
+          <div v-else style="font-family:monospace;font-size:10px;line-height:1.5;max-height:340px;overflow-y:auto;background:var(--surface2);padding:10px;border-radius:6px;border:1px solid var(--border)">
+            <div v-for="(line, i) in preview.diffSnippet.value" :key="i"
+              :class="['bsg-diff-line', 'bsg-diff-' + line.type]">
+              <span class="bsg-diff-marker">
+                {{ line.type === 'add' ? '+' : line.type === 'rem' ? '−' : line.type === 'mod' ? '~' : ' ' }}
+              </span>
+              <span>{{ line.text }}</span>
+            </div>
+          </div>
+          <div v-if="preview.xmlPreview.value" style="margin-top:8px;display:flex;gap:6px;justify-content:flex-end">
+            <button class="bsg-clear-filters" @click="onCopyPreview" title="Copiar XML al portapapeles">
+              📋 Copiar XML
+            </button>
+            <button class="bsg-clear-filters" @click="onDownloadPreview" title="Descargar XML como archivo .xml">
+              ⬇ Descargar XML
+            </button>
+          </div>
         </div>
       </div>
 
@@ -438,6 +538,52 @@
           </button>
         </li>
       </ul>
+    </div>
+
+    <!-- F1.2: PRESETS NOMBRADOS -->
+    <div class="bsg-card">
+      <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between">
+        <span>📚 Presets <span class="bsg-history-count">({{ presetsList.length }})</span></span>
+        <div style="display:flex;gap:6px">
+          <button class="bsg-clear-filters" @click="onSavePreset"
+            title="Guardar calibración actual como preset" aria-label="Guardar preset">💾 Guardar</button>
+          <label class="bsg-clear-filters" style="cursor:pointer"
+            title="Importar preset desde archivo .json" aria-label="Importar preset">
+            📥 Importar
+            <input type="file" accept=".json,application/json" @change="onImportPresetFile"
+              style="display:none" />
+          </label>
+        </div>
+      </div>
+      <ul v-if="presetsList.length" class="bsg-history-list">
+        <li v-for="p in presetsList" :key="p.id" class="bsg-history-item">
+          <button class="bsg-history-btn" @click="onRestorePreset(p.id)"
+            :title="'Restaurar preset: ' + p.name">
+            <div class="bsg-history-main">
+              <span class="bsg-history-sym">{{ p.name }}</span>
+              <span class="bsg-history-meta">
+                <span class="bsg-history-tf">{{ p.sym }} · {{ p.tf }}</span>
+                <span class="bsg-history-mode">{{ STRATEGY_MODES[p.mode]?.icon }} {{ p.mode }}</span>
+                <span v-if="p.kit" class="bsg-history-kit">{{ KITS[p.kit]?.icon }} {{ p.kit }}</span>
+              </span>
+              <span v-if="p.desc" class="bsg-preset-desc">{{ p.desc }}</span>
+            </div>
+            <div class="bsg-history-stats">
+              <span class="bsg-history-eff">{{ (p.effMult || 1).toFixed(2) }}×</span>
+              <span class="bsg-history-ago">{{ historyAgo(p.createdAt) }}</span>
+            </div>
+          </button>
+          <div class="bsg-preset-actions">
+            <button class="bsg-preset-action-btn" @click.stop="onRenamePreset(p.id)" title="Renombrar">✎</button>
+            <button class="bsg-preset-action-btn" @click.stop="onDuplicatePreset(p.id)" title="Duplicar">⎘</button>
+            <button class="bsg-preset-action-btn" @click.stop="onExportPreset(p.id)" title="Exportar JSON">⬇</button>
+            <button class="bsg-preset-action-btn bsg-preset-action-danger" @click.stop="confirmRemovePreset(p.id)" title="Borrar">×</button>
+          </div>
+        </li>
+      </ul>
+      <div v-else style="font-size:11px;color:var(--muted);padding:10px;text-align:center;font-style:italic">
+        Aún no tienes presets. Configura símbolo+TF+modo y pulsa <strong>💾 Guardar</strong>.
+      </div>
     </div>
 
   </div><!-- /right -->
@@ -486,362 +632,15 @@ const LOCAL_PROXY    = (BSG_PROXY_MODE === 'local' || (BSG_PROXY_MODE === 'auto'
 const CORS_PROXY     = LOCAL_PROXY ? null : 'https://corsproxy.io/?';
 
 // ── DATOS ──────────────────────────────────────────────────────────────────
-const SYMBOL_LIST = {
-  'Forex Majors': [
-    {sym:'EURUSD',name:'Euro / US Dollar',       type:'forex_major'},
-    {sym:'GBPUSD',name:'Pound / US Dollar',      type:'forex_major'},
-    {sym:'USDJPY',name:'US Dollar / Yen',        type:'forex_major'},
-    {sym:'USDCHF',name:'US Dollar / Franc',      type:'forex_major'},
-    {sym:'AUDUSD',name:'Australian / US Dollar', type:'forex_major'},
-    {sym:'USDCAD',name:'US Dollar / Canadian',   type:'forex_major'},
-    {sym:'NZDUSD',name:'New Zealand / US Dollar',type:'forex_major'},
-  ],
-  'Forex Menores': [
-    {sym:'EURGBP',name:'Euro / Pound',      type:'forex_minor'},
-    {sym:'EURJPY',name:'Euro / Yen',        type:'forex_minor'},
-    {sym:'GBPJPY',name:'Pound / Yen',       type:'forex_minor'},
-    {sym:'EURCHF',name:'Euro / Franc',      type:'forex_minor'},
-    {sym:'AUDCAD',name:'AUD / Canadian',    type:'forex_minor'},
-    {sym:'AUDNZD',name:'AUD / NZD',         type:'forex_minor'},
-    {sym:'CADJPY',name:'Canadian / Yen',    type:'forex_minor'},
-    {sym:'GBPCHF',name:'Pound / Franc',     type:'forex_minor'},
-    {sym:'NZDCAD',name:'NZD / Canadian',    type:'forex_minor'},
-    {sym:'NZDCHF',name:'NZD / Franc',       type:'forex_minor'},
-    {sym:'NZDJPY',name:'NZD / Yen',         type:'forex_minor'},
-    {sym:'AUDJPY',name:'AUD / Yen',         type:'forex_minor'},
-    {sym:'AUDCHF',name:'AUD / Franc',       type:'forex_minor'},
-    {sym:'CADCHF',name:'Canadian / Franc',  type:'forex_minor'},
-    {sym:'EURCAD',name:'Euro / Canadian',   type:'forex_minor'},
-    {sym:'EURNZD',name:'Euro / NZD',        type:'forex_minor'},
-    {sym:'GBPCAD',name:'Pound / Canadian',  type:'forex_minor'},
-  ],
-  'Futuros': [
-    {sym:'NQ',  name:'Nasdaq 100 Futures',  type:'index'},
-    {sym:'ES',  name:'S&P 500 Futures',     type:'index'},
-    {sym:'YM',  name:'Dow Jones Futures',   type:'index'},
-    {sym:'RTY', name:'Russell 2000 Futures',type:'index'},
-    {sym:'CL',  name:'Crude Oil Futures',   type:'commodity'},
-    {sym:'GC',  name:'Gold Futures',        type:'commodity'},
-    {sym:'SI',  name:'Silver Futures',      type:'commodity'},
-    {sym:'NG',  name:'Natural Gas Futures', type:'commodity'},
-    {sym:'ZB',  name:'T-Bond Futures',      type:'index'},
-    {sym:'MNQ', name:'Micro Nasdaq Futures',type:'index'},
-    {sym:'MES', name:'Micro S&P Futures',   type:'index'},
-    {sym:'6B',  name:'British Pound Futures',type:'forex_minor'},
-    {sym:'6E',  name:'Euro FX Futures',      type:'forex_minor'},
-    {sym:'6J',  name:'Japanese Yen Futures', type:'forex_minor'},
-    {sym:'6A',  name:'Australian Dollar Futures',type:'forex_minor'},
-    {sym:'6C',  name:'Canadian Dollar Futures', type:'forex_minor'},
-    {sym:'HG',  name:'Copper Futures',      type:'commodity'},
-    {sym:'PL',  name:'Platinum Futures',    type:'commodity'},
-    {sym:'PA',  name:'Palladium Futures',   type:'commodity'},
-  ],
-  'Crypto': [
-    {sym:'BTCUSD',name:'Bitcoin / USD',  type:'crypto'},
-    {sym:'ETHUSD',name:'Ethereum / USD', type:'crypto'},
-    {sym:'XRPUSD',name:'Ripple / USD',   type:'crypto'},
-    {sym:'SOLUSD',name:'Solana / USD',   type:'crypto'},
-    {sym:'BNBUSD',name:'BNB / USD',      type:'crypto'},
-    {sym:'ADAUSD',name:'Cardano / USD',  type:'crypto'},
-  ],
-  'Índices CFD': [
-    {sym:'SPX500',name:'S&P 500 CFD',    type:'index'},
-    {sym:'US100', name:'Nasdaq 100 CFD', type:'index'},
-    {sym:'US30',  name:'Dow Jones CFD',  type:'index'},
-    {sym:'GER40', name:'DAX 40 CFD',     type:'index'},
-    {sym:'UK100', name:'FTSE 100 CFD',   type:'index'},
-    {sym:'JPN225',name:'Nikkei 225 CFD', type:'index'},
-    {sym:'FRA40', name:'CAC 40 CFD',     type:'index'},
-    {sym:'AUS200',name:'ASX 200 CFD',    type:'index'},
-    {sym:'ESP35', name:'IBEX 35 CFD',    type:'index'},
-    {sym:'HK50',  name:'Hang Seng CFD',  type:'index'},
-    {sym:'EUSTX50',name:'Euro Stoxx 50 CFD', type:'index'},
-  ],
-  'Materias Primas': [
-    {sym:'XAUUSD',name:'Gold / USD',       type:'commodity'},
-    {sym:'XAGUSD',name:'Silver / USD',     type:'commodity'},
-    {sym:'XTIUSD',name:'WTI Oil / USD',    type:'commodity'},
-    {sym:'XBRUSD',name:'Brent Oil / USD',  type:'commodity'},
-    {sym:'NATGAS',name:'Natural Gas',      type:'commodity'},
-    {sym:'XPDUSD',name:'Palladium / USD',  type:'commodity'},
-    {sym:'XPTUSD',name:'Platinum / USD',   type:'commodity'},
-    {sym:'XCUUSD',name:'Copper / USD',     type:'commodity'},
-  ],
-  'Acciones': [
-    {sym:'AAPL', name:'Apple Inc.',         type:'stock'},
-    {sym:'TSLA', name:'Tesla Inc.',         type:'stock'},
-    {sym:'MSFT', name:'Microsoft Corp.',    type:'stock'},
-    {sym:'GOOGL',name:'Alphabet (Google)',  type:'stock'},
-    {sym:'AMZN', name:'Amazon.com Inc.',    type:'stock'},
-    {sym:'NVDA', name:'NVIDIA Corp.',       type:'stock'},
-    {sym:'META', name:'Meta Platforms',     type:'stock'},
-    {sym:'NFLX', name:'Netflix Inc.',       type:'stock'},
-    {sym:'AMD',  name:'Advanced Micro Devices',type:'stock'},
-    {sym:'JPM',  name:'JPMorgan Chase',     type:'stock'},
-    {sym:'V',    name:'Visa Inc.',          type:'stock'},
-    {sym:'JNJ',  name:'Johnson & Johnson',  type:'stock'},
-    {sym:'KO',   name:'Coca-Cola Co.',      type:'stock'},
-    {sym:'DIS',  name:'Walt Disney Co.',    type:'stock'},
-    {sym:'INTC', name:'Intel Corp.',        type:'stock'},
-  ],
-};
+// F3.1: constantes importadas desde data/bsg-data.js (fuente única).
+// Si BSG_DATA no está disponible (file:// sin servidor), fallback a {}.
+const BSG_DATA = (typeof window !== 'undefined' && window.BSG_DATA) || {};
+const { SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, INDICATORS, KITS, TYPE_NAMES, IND_NAME } = BSG_DATA;
 
-const TF_OPTIONS = [
-  {label:'M1',mins:1},{label:'M5',mins:5},{label:'M15',mins:15},
-  {label:'M30',mins:30},{label:'H1',mins:60},{label:'H4',mins:240},
-  {label:'D1',mins:1440},{label:'W1',mins:10080},
-];
-
-// ── STRATEGY MODES ─────────────────────────────────────────────────────────
-// Multiplicador de periodos: scalping usa periodos cortos, position usa largos.
-// Se combina con tfMult: effMult = tm * sm
-const STRATEGY_MODES = {
-  scalping: { key:'scalping', label:'Scalping',    mult:0.5, suggestedTF:'M1-M5',  icon:'⚡' },
-  day:      { key:'day',      label:'Day Trading', mult:1.0, suggestedTF:'M15-H1', icon:'☀'  },
-  swing:    { key:'swing',    label:'Swing',       mult:1.8, suggestedTF:'H4-D1',  icon:'🌊' },
-  position: { key:'position', label:'Position',    mult:3.0, suggestedTF:'W1+',    icon:'🏔' },
-};
-
-// ── INDICATORS (tabla declarativa) ────────────────────────────────────────
-// Cada indicador declara: label canónico, lista de blocks SQX, kit(s) al que
-// pertenece, y params. Cada param tiene un range spec que puede ser:
-//   - 'cci.period'  → path al objeto {min,max,step} en computeRanges()
-//   - (r) => ({...}) → función que computa el range desde r (caso especial)
-//
-// Para agregar un indicador nuevo, basta con agregar una entrada aquí.
-// `buildPatchList()` itera esta tabla y produce la lista de patches.
-const INDICATORS = {
-  cci: {
-    label: 'CCI',
-    blocks: ['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'],
-    kit: ['trend', 'reversion'],
-    params: {
-      '#Period#': { range: 'cci.period' },
-      '#Level#':  { blocks: ['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],
-                    range: (r) => ({ min: -r.cci.level.max, max: r.cci.level.max, step: r.cci.level.step }) },
-    },
-  },
-  rsi: {
-    label: 'RSI',
-    blocks: ['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'],
-    kit: ['trend', 'reversion'],
-    params: { '#Period#': { range: 'rsi.period' } },
-  },
-  stoch: {
-    label: 'Stochastic',
-    blocks: ['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'],
-    kit: ['reversion'],
-    params: {
-      '#KPeriod#': { range: 'stoch.kPeriod' },
-      '#DPeriod#': { range: 'stoch.dPeriod' },
-      '#Slowing#': { range: 'stoch.slowing' },
-    },
-  },
-  macd: {
-    label: 'MACD',
-    blocks: ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'],
-    kit: ['trend'],
-    params: {
-      '#Fast#':   { range: 'macd.fast' },
-      '#Slow#':   { range: 'macd.slow' },
-      '#Smooth#': { range: 'macd.smooth' },
-    },
-  },
-  bb: {
-    label: 'BollingerBands',
-    blocks: ['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'],
-    kit: ['trend', 'reversion', 'breakout', 'volatility'],
-    params: {
-      '#Period#':    { range: 'bb.period' },
-      '#Deviation#': { range: 'bb.deviation' },
-    },
-  },
-  atr: {
-    label: 'ATR',
-    blocks: ['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'],
-    kit: ['trend', 'breakout', 'volatility'],
-    params: { '#Period#': { range: 'atr.period' } },
-  },
-  ma: {
-    label: 'Moving Averages',
-    blocks: ['Indicators.SMA','Indicators.EMA','Indicators.TEMA'],
-    kit: ['trend'],
-    params: { '#Period#': { range: 'ma.period' } },
-  },
-  adx: {
-    label: 'ADX',
-    blocks: ['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'],
-    kit: ['trend'],
-    params: { '#Period#': { range: 'adx.period' } },
-  },
-  vwap: {
-    label: 'VWAP',
-    blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'],
-    kit: ['breakout'],
-    params: { '#VWAPPeriod#': { range: 'vwap.period' } },
-  },
-  avwap: {
-    label: 'AnchoredVWAP',
-    blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'],
-    kit: ['breakout', 'volatility'],
-    params: { '#StdDevMult#': { range: 'avwap.stdDev' } },
-  },
-  psar: {
-    label: 'ParabolicSAR',
-    blocks: ['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'],
-    kit: ['trend'],
-    params: {
-      '#Step#':    { range: 'psar.step' },
-      '#Maximum#': { range: 'psar.maximum' },
-    },
-  },
-  generic: {
-    // DeMarker, GannHiLo, ROC, WilliamsPR, Reflex, UlcerIndex, BearsPower,
-    // BullsPower, Momentum, StdDev, Vortex, Aroon — todos comparten #Period#
-    label: 'Generic Oscillators',
-    blocks: ['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],
-    kit: ['reversion', 'breakout', 'volatility'],
-    params: { '#Period#': { range: 'generic.period' } },
-  },
-  maAdvanced: {
-    // LinearRegression, LWMA, SMMA, HullMovingAverage — periodo tipo MA
-    label: 'MA Advanced',
-    blocks: ['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],
-    kit: ['trend'],
-    params: { '#Period#': { range: 'ma.period' } },
-  },
-  osma: {
-    label: 'OSMA',
-    blocks: ['Indicators.OSMA'],
-    kit: ['trend'],
-    params: {
-      '#FastEMA#':     { range: 'macd.fast' },
-      '#SlowEMA#':     { range: 'macd.slow' },
-      '#SignalPeriod#': { range: 'macd.smooth' },
-    },
-  },
-  qqe: {
-    label: 'QQE',
-    blocks: ['Indicators.QQE'],
-    kit: ['volatility'],
-    params: { '#RSIPeriod#': { range: 'rsi.period' } },
-  },
-  supertrend: {
-    label: 'SuperTrend',
-    blocks: ['Indicators.SuperTrend'],
-    kit: ['trend'],
-    params: { '#ATRPeriod#': { range: 'atr.period' } },
-  },
-  kc: {
-    label: 'KeltnerChannel',
-    blocks: ['Indicators.KeltnerChannel'],
-    kit: ['reversion', 'breakout', 'volatility'],
-    params: {
-      '#Period#':    { range: 'atr.period' },
-      '#Deviation#': { range: 'bb.deviation' },
-    },
-  },
-  wavetrend: {
-    label: 'WaveTrend',
-    blocks: ['Indicators.WaveTrend'],
-    kit: ['volatility'],
-    params: {
-      '#ChannelLength#': { range: 'wavetrend.channel' },
-      '#AverageLength#': { range: 'wavetrend.average' },
-    },
-  },
-  ichimoku: {
-    label: 'Ichimoku',
-    blocks: ['Indicators.Ichimoku'],
-    kit: ['trend'],
-    params: {
-      '#TenkanPeriod#': { range: 'ichimoku.tenkan' },
-      '#KijunPeriod#':  { range: 'ichimoku.kijun' },
-      '#SenkouPeriod#': { range: 'ichimoku.senkou' },
-    },
-  },
-  kama: {
-    label: 'KAMA',
-    blocks: ['Indicators.KAMA'],
-    kit: ['trend'],
-    params: {
-      '#ERPeriod#':    { range: 'kama.er' },
-      '#ShortPeriod#': { range: 'kama.short' },
-      '#LongPeriod#':  { range: 'kama.long' },
-    },
-  },
-  stc: {
-    label: 'SchaffTrendCycle',
-    blocks: ['Indicators.SchaffTrendCycle'],
-    kit: ['reversion'],
-    params: {
-      '#StochPeriod#': { range: 'stc.stoch' },
-      '#FastPeriod#':  { range: 'stc.fast' },
-      '#SlowPeriod#':  { range: 'stc.slow' },
-    },
-  },
-  laguerre: {
-    label: 'LaguerreRSI',
-    blocks: ['Indicators.LaguerreRSI'],
-    kit: ['reversion'],
-    params: { '#Gamma#': { range: 'laguerre.gamma' } },
-  },
-  srpercentrank: {
-    label: 'SRPercentRank',
-    blocks: ['Indicators.SRPercentRank'],
-    kit: ['reversion'],
-    params: {
-      '#Length#':    { range: 'generic.period' },
-      '#ATRPeriod#': { range: 'atr.period' },
-    },
-  },
-};
-
-// ── INDICATOR KITS ─────────────────────────────────────────────────────────
-// Metadata pura. El filtrado real usa INDICATORS[i].kit.includes(kitKey).
-// indicatorsKeys se deriva automáticamente.
-const KITS = {
-  trend: {
-    key: 'trend', label: 'Trend Following', icon: '📈',
-    desc: 'ADX, ATR, MAs, SuperTrend, Ichimoku, ParabolicSAR',
-  },
-  reversion: {
-    key: 'reversion', label: 'Mean Reversion', icon: '🔄',
-    desc: 'CCI, RSI, Stoch, BB, Williams%, DeMarker, ROC, KC',
-  },
-  breakout: {
-    key: 'breakout', label: 'Breakout', icon: '🚀',
-    desc: 'BB, ATR, KC, VWAP, AnchoredVWAP, StdDev',
-  },
-  volatility: {
-    key: 'volatility', label: 'Volatility', icon: '〰',
-    desc: 'ATR, BB, KC, StdDev, AnchoredVWAP, WaveTrend, QQE',
-  },
-};
-
-// Auto-derivar la lista de indicator keys por kit
-Object.values(KITS).forEach(kit => {
-  kit.indicatorKeys = Object.keys(INDICATORS).filter(k => INDICATORS[k].kit?.includes(kit.key));
-});
-
-const TYPE_NAMES = {
-  forex_major:'Forex Major',forex_minor:'Forex Minor',index:'Índice / Futuro',
-  crypto:'Crypto',commodity:'Materia Prima',stock:'Acción',
-};
-
-const IND_NAME = {
-  '#Period#':'Período','#KPeriod#':'K Period','#DPeriod#':'D Period',
-  '#Slowing#':'Slowing','#Fast#':'Fast','#Slow#':'Slow','#Smooth#':'Smooth',
-  '#Deviation#':'Desviación','#FastEMA#':'Fast EMA','#SlowEMA#':'Slow EMA',
-  '#SignalPeriod#':'Signal Period','#VWAPPeriod#':'VWAP Period',
-  '#StdDevMult#':'StdDev Mult','#Step#':'Step','#Maximum#':'Maximum',
-  '#Level#':'Level','#TenkanPeriod#':'Tenkan','#KijunPeriod#':'Kijun',
-  '#SenkouPeriod#':'Senkou','#ERPeriod#':'ER Period','#ShortPeriod#':'Short',
-  '#LongPeriod#':'Long','#ChannelLength#':'Channel','#AverageLength#':'Average',
-  '#StochPeriod#':'Stoch Period','#FastPeriod#':'Fast Period','#SlowPeriod#':'Slow Period',
-  '#Gamma#':'Gamma','#ATRPeriod#':'ATR Period','#Length#':'Length',
-  '#RSIPeriod#':'RSI Period',
-};
+// Mantener compatibilidad con código que asume SYMBOL_LIST como objeto no-vacío.
+if (!SYMBOL_LIST || typeof SYMBOL_LIST !== 'object') {
+  throw new Error('BSG_DATA no cargó. Verifica que data/bsg-data.js se incluye antes de este script.');
+}
 
 // ── YAHOO CACHE ────────────────────────────────────────────────────────────
 // Cache de respuestas de Yahoo Finance en localStorage. Key = (yahooSym|interval|range).
@@ -1010,7 +809,9 @@ function computeRanges(tfMins, assetType, dailyVol, strategyMult=1.0) {
 // en TFs largos) el rango se vuelve enorme; doblar el step reduce la explosion
 // combinatoria sin perder representatividad. Para effMult bajo (scalping) se
 // mantiene el step fino porque hay pocos valores de todos modos.
+// Cap superior (×4) previene que position × W1 genere steps inutilizables.
 function dynStep(baseStep, effMult) {
+  if (effMult > 4)   return baseStep * 4;
   if (effMult > 2.5) return baseStep * 2;
   return baseStep;
 }
@@ -1095,12 +896,20 @@ function resolveRange(spec, r) {
 
 // Itera la tabla INDICATORS y emite la lista de patches. Si kitKey se pasa
 // (string, p.ej. 'trend'), filtra a los indicadores cuyo .kit lo incluya.
-function buildPatchList(r, kitKey=null) {
+// F1.5.a: kitKey puede ser string O array de strings (multi-kit).
+// F1.4: si se pasa overrides (objeto), el override gana sobre resolveRange.
+function buildPatchList(r, kitKey=null, overrides=null) {
   const patches = [];
+  // Normalizar kitKey → array
+  let kits = null;
+  if (kitKey) {
+    kits = Array.isArray(kitKey) ? kitKey : [kitKey];
+  }
   for (const [indKey, ind] of Object.entries(INDICATORS)) {
-    if (kitKey && !(ind.kit || []).includes(kitKey)) continue;
+    if (kits && !kits.some(k => (ind.kit || []).includes(k))) continue;
     for (const [param, pSpec] of Object.entries(ind.params)) {
-      const range = resolveRange(pSpec.range, r);
+      const override = overrides && overrides[`${indKey}.${param}`];
+      const range = override || resolveRange(pSpec.range, r);
       if (!range || range.min == null || range.max == null) continue;
       patches.push({
         indKey,
@@ -1108,6 +917,7 @@ function buildPatchList(r, kitKey=null) {
         blocks: pSpec.blocks || ind.blocks,
         param,
         range,
+        overridden: !!override,
       });
     }
   }
@@ -1257,6 +1067,8 @@ function fmtDefVal(v) {
 // Migrado a DOMParser nativo (browser) en Fase 2.2. El regex anterior era
 // fragil ante cambios de formato en el XML de SQX. Si DOMParser no esta
 // disponible o falla, se cae a un fallback basado en regex.
+// F0.4: ahora devuelve { xmlString, doc } para que la validación corra
+// uniformemente sobre ambos branches (DOMParser y regex).
 function applyPatchesToXml(xmlString, patches) {
   // Camino principal: DOMParser
   if (typeof DOMParser !== 'undefined') {
@@ -1281,15 +1093,24 @@ function applyPatchesToXml(xmlString, patches) {
           }
         }
       }
-      return new XMLSerializer().serializeToString(doc);
+      return { xmlString: new XMLSerializer().serializeToString(doc), doc };
     } catch (e) {
       console.warn('[bsg] DOMParser falló, usando regex fallback:', e.message);
       // cae al fallback
     }
   }
 
-  // Fallback regex (preserva el comportamiento de Fase 1)
-  return applyPatchesToXmlRegex(xmlString, patches);
+  // Fallback regex (preserva el comportamiento de Fase 1). Re-parseamos
+  // el string resultante para que validatePatchedDoc pueda inspeccionarlo.
+  const modXml = applyPatchesToXmlRegex(xmlString, patches);
+  let doc = null;
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const parsed = new DOMParser().parseFromString(modXml, 'application/xml');
+      if (!parsed.querySelector('parsererror')) doc = parsed;
+    } catch(_) { /* dejar doc=null, validación ligera abajo */ }
+  }
+  return { xmlString: modXml, doc };
 }
 
 // Escapa un valor para usarlo dentro de un selector CSS [attr="..."]
@@ -1324,6 +1145,109 @@ function applyPatchesToXmlRegex(xmlString, patches) {
   return xml;
 }
 
+// ── VALIDACIÓN POST-PATCH ─────────────────────────────────────────────────
+// Llamado tras applyPatchesToXml (DOM o regex). Devuelve array de problemas
+// en formato string (legible para mostrar en UI). Reglas:
+//   1. Cada blockKey del patch debe existir al menos 1 vez en el XML.
+//   2. Cada param key del patch debe existir al menos 1 vez en cada block tocado.
+//   3. minValue/maxValue/step deben parsear como número (o ser sentinels SQX).
+//   4. minValue <= maxValue y step > 0.
+//   5. Constrainers globales: BB deviation ∈ [0.5, 4]; Stoch dPeriod ≤ kPeriod;
+//      MACD slow > fast; Ichimoku kijun > tenkan, senkou > kijun; KAMA long > short.
+function validatePatchedDoc(doc, patches) {
+  const issues = [];
+  const SENTINELS = new Set(['-1000001','-1000002','-1000003','-1000004']);
+  const isNum = (v) => v != null && v !== '' && !isNaN(parseFloat(v)) && isFinite(v);
+  const isValid = (v) => isNum(v) || SENTINELS.has(String(v));
+
+  const blocksByKey = new Map();
+  doc.querySelectorAll('Block').forEach(b => {
+    const k = b.getAttribute('key');
+    if (!blocksByKey.has(k)) blocksByKey.set(k, []);
+    blocksByKey.get(k).push(b);
+  });
+
+  const touchedBlocks = new Map(); // blockKey → Set(paramKey)
+  for (const p of patches) {
+    const blockEls = blocksByKey.get(p.blockKey);
+    if (!blockEls || blockEls.length === 0) {
+      issues.push(`Block no encontrado en XML: ${p.blockKey}`);
+      continue;
+    }
+    let anyFound = false;
+    for (const blockEl of blockEls) {
+      const paramEl = blockEl.querySelector(`Param[key="${cssAttrEscape(p.param)}"]`);
+      if (!paramEl) continue;
+      anyFound = true;
+      const min = paramEl.getAttribute('minValue');
+      const max = paramEl.getAttribute('maxValue');
+      const step = paramEl.getAttribute('step');
+      if (!isValid(min)) issues.push(`${p.blockKey}/${p.param}: minValue inválido (${min})`);
+      if (!isValid(max)) issues.push(`${p.blockKey}/${p.param}: maxValue inválido (${max})`);
+      if (step != null && step !== '' && !(isNum(step) && parseFloat(step) > 0)) {
+        issues.push(`${p.blockKey}/${p.param}: step inválido (${step})`);
+      }
+      if (isNum(min) && isNum(max) && parseFloat(min) > parseFloat(max)) {
+        issues.push(`${p.blockKey}/${p.param}: min(${min}) > max(${max})`);
+      }
+      if (!touchedBlocks.has(p.blockKey)) touchedBlocks.set(p.blockKey, new Set());
+      touchedBlocks.get(p.blockKey).add(p.param);
+    }
+    if (!anyFound) issues.push(`Param no encontrado: ${p.blockKey} → ${p.param}`);
+  }
+
+  // Constrainers: recoger rangos efectivos para validar relaciones.
+  const getRange = (indKey, paramKey) => {
+    for (const p of patches) {
+      if (p.indKey === indKey && p.param === paramKey) return p.range;
+    }
+    return null;
+  };
+
+  const checkOrder = (a, op, b, label) => {
+    if (!a || !b) return;
+    if (op === '<'  && !(a.max <  b.min)) issues.push(`Constrainer ${label}: ${a.max} !< ${b.min}`);
+    if (op === '<=' && !(a.max <= b.min)) issues.push(`Constrainer ${label}: ${a.max} !<= ${b.min}`);
+    if (op === '>'  && !(a.min >  b.max)) issues.push(`Constrainer ${label}: ${a.min} !> ${b.max}`);
+  };
+  checkOrder(getRange('stoch','dPeriod'), '<=', getRange('stoch','kPeriod'), 'Stoch dPeriod ≤ kPeriod');
+  checkOrder(getRange('macd','fast'),    '<',  getRange('macd','slow'),  'MACD fast < slow');
+  checkOrder(getRange('ichimoku','tenkan'), '<', getRange('ichimoku','kijun'), 'Ichimoku tenkan < kijun');
+  checkOrder(getRange('ichimoku','kijun'),  '<', getRange('ichimoku','senkou'), 'Ichimoku kijun < senkou');
+  checkOrder(getRange('kama','short'), '>', getRange('kama','long'), 'KAMA long > short');
+  const bb = getRange('bb','deviation');
+  if (bb) {
+    if (parseFloat(bb.min) < 0.5 || parseFloat(bb.max) > 4) {
+      issues.push(`BB deviation fuera de [0.5, 4]: ${bb.min}–${bb.max}`);
+    }
+  }
+
+  return issues;
+}
+
+// Validación ligera (sin DOMParser). Solo constrains a nivel de patch (no
+// puede comprobar "block existe en XML" sin parsear). Se usa en el branch
+// regex como red mínima de seguridad.
+function validatePatchedString(xmlString, patches) {
+  const issues = [];
+  const SENTINELS = new Set(['-1000001','-1000002','-1000003','-1000004']);
+  for (const p of patches) {
+    const min = p.range.min, max = p.range.max, step = p.range.step;
+    if (min != null && max != null && !isNaN(parseFloat(min)) && !isNaN(parseFloat(max))) {
+      if (parseFloat(min) > parseFloat(max)) issues.push(`${p.blockKey}/${p.param}: min(${min}) > max(${max})`);
+    }
+    if (step != null && step !== '' && isNaN(parseFloat(step))) {
+      issues.push(`${p.blockKey}/${p.param}: step no numérico (${step})`);
+    }
+  }
+  const getRange = (indKey, paramKey) => patches.find(p => p.indKey === indKey && p.param === paramKey)?.range;
+  const bb = getRange('bb','deviation');
+  if (bb && !SENTINELS.has(String(bb.min)) && (parseFloat(bb.min) < 0.5 || parseFloat(bb.max) > 4)) {
+    issues.push(`BB deviation fuera de [0.5, 4]: ${bb.min}–${bb.max}`);
+  }
+  return issues;
+}
+
 // ── COMPOSABLES (Vue 3 Composition API) ───────────────────────────────────
 // Cada composable encapsula un concern. setup() los compone y devuelve
 // la union al template. Ver Anexo del plan de Fase 2.5.
@@ -1348,18 +1272,75 @@ function useConfig() {
   const symSearch   = ref('');
   const symGridRef  = ref(null);
 
-  const categoryKeys = Vue.computed(() => Object.keys(SYMBOL_LIST));
+  // F1.1: símbolos personalizados del usuario (persisten en localStorage).
+  // Aparece como categoría virtual "⭐ Personalizados".
+  const customSymbols = ref([]);
+
+  const categoryKeys = Vue.computed(() => {
+    const base = Object.keys(SYMBOL_LIST);
+    if (customSymbols.value.length === 0) return base;
+    return ['⭐ Personalizados', ...base];
+  });
   const tfMins       = Vue.computed(() => TF_OPTIONS.find(t => t.label === tfLabel.value)?.mins ?? 15);
 
   // Filtra la lista de simbolos segun categoria + busqueda libre
   const filteredSymbols = Vue.computed(() => {
-    const list = SYMBOL_LIST[activeCat.value] || [];
+    let list;
+    if (activeCat.value === '⭐ Personalizados') {
+      list = customSymbols.value;
+    } else {
+      list = SYMBOL_LIST[activeCat.value] || [];
+    }
     const q = symSearch.value.trim().toLowerCase();
     if (!q) return list;
     return list.filter(item =>
       item.sym.toLowerCase().includes(q) ||
       item.name.toLowerCase().includes(q));
   });
+
+  // F1.1: persistir símbolos personalizados
+  const CUSTOM_KEY = 'bsg.customSyms.v1';
+  function saveCustomSymbols() {
+    try {
+      localStorage.setItem(CUSTOM_KEY, JSON.stringify(customSymbols.value));
+    } catch(_) {}
+  }
+  function loadCustomSymbols() {
+    try {
+      const raw = localStorage.getItem(CUSTOM_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) customSymbols.value = arr.slice(0, 30);
+    } catch(_) {}
+  }
+
+  // F1.1: añadir símbolo custom. Devuelve Promise<{ok, error?}>.
+  async function addCustomSymbol(raw, ui) {
+    const clean = String(raw || '').trim().toUpperCase();
+    if (!clean) return { ok: false, error: 'Símbolo vacío' };
+    if (!/^[A-Z0-9^./=\-]{1,15}$/.test(clean)) {
+      return { ok: false, error: 'Formato inválido (use letras, números, - = /)' };
+    }
+    const ys = toYahooSym(clean);
+    if (ui?.toast) ui.toast(`Buscando ${clean} en Yahoo Finance…`, 'info', '⭐ Custom', 2000);
+    const info = await fetchAssetInfo(clean, null, histInterval.value, histRange.value);
+    if (!info?.found) {
+      return { ok: false, error: `No encontrado en Yahoo (${ys})` };
+    }
+    const sym = { sym: clean, name: clean, type: info.assetType, custom: true };
+    // dedup + cap 30
+    customSymbols.value = [sym, ...customSymbols.value.filter(s => s.sym !== clean)].slice(0, 30);
+    saveCustomSymbols();
+    activeCat.value = '⭐ Personalizados';
+    selectedSym.value = sym;
+    saveConfig();
+    return { ok: true, sym, assetType: info.assetType };
+  }
+
+  function removeCustomSymbol(sym) {
+    customSymbols.value = customSymbols.value.filter(s => s.sym !== sym);
+    saveCustomSymbols();
+  }
 
   const CONFIG_KEY = 'bsg.config.v1';
   function saveConfig() {
@@ -1395,6 +1376,7 @@ function useConfig() {
   return {
     activeCat, selectedSym, tfLabel, histInterval, histRange, symSearch, symGridRef,
     categoryKeys, tfMins, filteredSymbols,
+    customSymbols, addCustomSymbol, removeCustomSymbol, loadCustomSymbols,
     saveConfig, loadConfig,
   };
 }
@@ -1402,13 +1384,17 @@ function useConfig() {
 function useCalibration(cfg) {
   const { ref, computed } = Vue;
   const strategyMode = ref('day');
-  const activeKit    = ref('');
+  // F1.5.a: activeKit ahora es array de keys (multi-kit). Vacío = todos.
+  const activeKit    = ref([]);
 
   const strategyModeList = computed(() => Object.values(STRATEGY_MODES));
   const kitList          = computed(() => Object.values(KITS));
   const currentStrategy  = computed(() => STRATEGY_MODES[strategyMode.value] || STRATEGY_MODES.day);
-  const currentKit       = computed(() => KITS[activeKit.value] || null);
-  const activeKitKey     = computed(() => activeKit.value || null);
+  const currentKit       = computed(() => KITS[activeKit.value[0]] || null);
+  // Compat: activeKitKey devuelve array (multi-kit) o null si vacío
+  const activeKitKey     = computed(() => activeKit.value.length ? activeKit.value : null);
+  // Compat: activeKitStr devuelve string CSV para keys que esperan string
+  const activeKitStr     = computed(() => activeKit.value.join(',') || '');
 
   // TFs recomendados segun el modo de estrategia
   const recommendedTFs = computed(() => {
@@ -1421,6 +1407,33 @@ function useCalibration(cfg) {
     return TF_OPTIONS.filter(t => t.label >= lo && t.label <= hi).map(t => t.label);
   });
 
+  // F0.3: persistencia dedicada para mode/kit (key separada para no romper
+  // saveConfig/loadConfig existentes que no conocen useCalibration)
+  const STRATEGY_KEY = 'bsg.strategy.v1';
+  function saveStrategy() {
+    try {
+      localStorage.setItem(STRATEGY_KEY, JSON.stringify({
+        strategyMode: strategyMode.value,
+        activeKit:    activeKit.value,    // array
+      }));
+    } catch(_) {}
+  }
+  function loadStrategy() {
+    try {
+      const raw = localStorage.getItem(STRATEGY_KEY);
+      if (!raw) return false;
+      const c = JSON.parse(raw);
+      if (c.strategyMode && STRATEGY_MODES[c.strategyMode]) strategyMode.value = c.strategyMode;
+      // Compat: aceptar tanto string (''/una key) como array
+      if (c.activeKit != null) {
+        const arr = Array.isArray(c.activeKit) ? c.activeKit
+                  : (c.activeKit === '' ? [] : [c.activeKit]);
+        activeKit.value = arr.filter(k => KITS[k]);
+      }
+      return true;
+    } catch(_) { return false; }
+  }
+
   // Setters: cada cambio persiste y re-analiza si estamos en 'ready'
   function makeSetter(refToSet) {
     return (val) => {
@@ -1430,12 +1443,25 @@ function useCalibration(cfg) {
   }
   // Nota: el re-analyze se hace desde setup() porque useAssetData vive alla.
 
+  function toggleKit(key) {
+    const i = activeKit.value.indexOf(key);
+    if (i === -1) activeKit.value = [...activeKit.value, key];
+    else activeKit.value = activeKit.value.filter(k => k !== key);
+    saveStrategy();
+  }
+  function clearKits() {
+    activeKit.value = [];
+    saveStrategy();
+  }
+
   return {
     strategyMode, activeKit,
-    strategyModeList, kitList, currentStrategy, currentKit, activeKitKey,
+    strategyModeList, kitList, currentStrategy, currentKit,
+    activeKitKey, activeKitStr,
     recommendedTFs,
-    setStrategyMode: (k) => { strategyMode.value = k; cfg.saveConfig(); },
-    setKit:          (k) => { activeKit.value = k;    cfg.saveConfig(); },
+    setStrategyMode: (k) => { strategyMode.value = k; saveStrategy(); },
+    toggleKit, clearKits,
+    loadStrategy,
   };
 }
 
@@ -1538,7 +1564,314 @@ function useHistory(cfg, cal, asset) {
   };
 }
 
-function useTable(cfg, cal, asset) {
+// ── PRESETS NOMBRADOS (F1.2) ──────────────────────────────────────────────
+// Guarda calibraciones con nombre + descripción. Permite restaurar,
+// duplicar, renombrar, exportar (JSON) e importar (JSON).
+function usePresets(cfg, cal, asset, table) {
+  const { ref } = Vue;
+  const presets = ref([]);
+  const PRESETS_KEY = 'bsg.presets.v1';
+  const PRESETS_MAX = 50;
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(PRESETS_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch(_) { return []; }
+  }
+  function save() {
+    try { localStorage.setItem(PRESETS_KEY, JSON.stringify(presets.value.slice(0, PRESETS_MAX))); } catch(_) {}
+  }
+  function addPreset({ name, desc = '' }) {
+    if (!cfg.selectedSym.value || !asset.ranges.value?.cci) {
+      return { ok: false, error: 'No hay calibración activa' };
+    }
+    const safeName = (name || '').trim() ||
+      `${cfg.selectedSym.value.sym}_${cfg.tfLabel.value}_${cal.strategyMode.value}`;
+    if (presets.value.some(p => p.name === safeName)) {
+      return { ok: false, error: `Ya existe un preset llamado "${safeName}"` };
+    }
+    const entry = {
+      id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+      name: safeName,
+      desc,
+      createdAt: Date.now(),
+      sym: cfg.selectedSym.value.sym,
+      symType: cfg.selectedSym.value.type,
+      tf: cfg.tfLabel.value,
+      mode: cal.strategyMode.value,
+      kit: cal.activeKit.value || null,
+      interval: cfg.histInterval.value,
+      range: cfg.histRange.value,
+      effMult: asset.ranges.value._effMult,
+      tfMult:  asset.ranges.value._tfMult,
+      volMult: asset.ranges.value._volMult,
+      params: table.tableRows.value.map(r => ({
+        ind: r.ind, param: r.param,
+        min: r.min, max: r.max, step: r.step,
+        defMin: r.defMin ?? null, defMax: r.defMax ?? null, defStep: r.defStep ?? null,
+        blocks: r.blocks,
+      })),
+    };
+    presets.value = [entry, ...presets.value].slice(0, PRESETS_MAX);
+    save();
+    return { ok: true, entry };
+  }
+  function removePreset(id) {
+    presets.value = presets.value.filter(p => p.id !== id);
+    save();
+  }
+  function renamePreset(id, newName) {
+    const p = presets.value.find(x => x.id === id);
+    if (!p) return { ok: false };
+    const trimmed = (newName || '').trim();
+    if (!trimmed) return { ok: false, error: 'Nombre vacío' };
+    if (presets.value.some(x => x.id !== id && x.name === trimmed)) {
+      return { ok: false, error: `Ya existe "${trimmed}"` };
+    }
+    p.name = trimmed;
+    save();
+    return { ok: true };
+  }
+  function duplicatePreset(id) {
+    const p = presets.value.find(x => x.id === id);
+    if (!p) return { ok: false };
+    const copy = { ...p, id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+                   name: p.name + ' (copia)', createdAt: Date.now() };
+    presets.value = [copy, ...presets.value].slice(0, PRESETS_MAX);
+    save();
+    return { ok: true, entry: copy };
+  }
+  function exportPreset(id) {
+    const p = presets.value.find(x => x.id === id);
+    if (!p) return null;
+    const blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), {
+      href: url, download: `preset_${p.name.replace(/[^A-Za-z0-9_\-]/g, '_')}.json`,
+    });
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+    return p;
+  }
+  async function importPreset(file) {
+    try {
+      const text = await file.text();
+      const obj = JSON.parse(text);
+      if (!obj || !obj.sym || !Array.isArray(obj.params)) {
+        return { ok: false, error: 'JSON no tiene la forma esperada' };
+      }
+      obj.id = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      // Renombrar si choca
+      if (presets.value.some(p => p.name === obj.name)) {
+        obj.name = obj.name + ' (importado)';
+      }
+      presets.value = [obj, ...presets.value].slice(0, PRESETS_MAX);
+      save();
+      return { ok: true, entry: obj };
+    } catch (e) {
+      return { ok: false, error: 'JSON inválido: ' + e.message };
+    }
+  }
+  // Restaurar preset: aplicar config y re-analizar (los params quedan
+  // disponibles para override manual posterior — F1.4).
+  async function restorePreset(id, onSuccess) {
+    const p = presets.value.find(x => x.id === id);
+    if (!p) return { ok: false, error: 'Preset no encontrado' };
+    // Buscar sym en SYMBOL_LIST o customSymbols
+    let foundSym = null;
+    for (const cat of Object.keys(SYMBOL_LIST)) {
+      const m = SYMBOL_LIST[cat].find(s => s.sym === p.sym);
+      if (m) { foundSym = m; break; }
+    }
+    if (!foundSym && cfg.customSymbols.value) {
+      foundSym = cfg.customSymbols.value.find(s => s.sym === p.sym);
+    }
+    if (!foundSym) {
+      // Reconstruir un sym mínimo si no se encuentra
+      foundSym = { sym: p.sym, name: p.sym, type: p.symType || 'forex_major' };
+    }
+    cfg.selectedSym.value = foundSym;
+    cfg.tfLabel.value     = p.tf;
+    cfg.histInterval.value= p.interval || '1d';
+    cfg.histRange.value   = p.range || '5y';
+    cal.strategyMode.value= p.mode || 'day';
+    cal.activeKit.value   = Array.isArray(p.kit) ? p.kit.filter(k => KITS[k]) : (p.kit ? [p.kit] : []);
+    cfg.saveConfig();
+    cal.saveStrategy();
+    if (onSuccess) await onSuccess();
+    return { ok: true };
+  }
+
+  // Inicializar
+  presets.value = load();
+
+  return {
+    presets, addPreset, removePreset, renamePreset, duplicatePreset,
+    exportPreset, importPreset, restorePreset,
+  };
+}
+
+// ── OVERRIDES MANUALES (F1.4) ─────────────────────────────────────────────
+// Permite al usuario modificar min/max/step por (indKey, param) antes de
+// generar el .sqb. Los overrides tienen prioridad sobre computeRanges() en
+// buildPatchList(). Se persisten en sessionStorage (válvula de escape si
+// el usuario quiere perderlos al cerrar pestaña).
+function useOverrides() {
+  const { ref } = Vue;
+  const overrides = ref({}); // { 'macd.slow': {min:25, max:40, step:1}, ... }
+  const STORAGE_KEY = 'bsg.overrides.v1';
+
+  function keyOf(indKey, param) { return `${indKey}.${param}`; }
+
+  function getOverride(indKey, param) {
+    return overrides.value[keyOf(indKey, param)] || null;
+  }
+  function setOverride(indKey, param, range) {
+    if (!range || range.min == null || range.max == null) {
+      clearOverride(indKey, param);
+      return;
+    }
+    overrides.value = { ...overrides.value, [keyOf(indKey, param)]: { ...range } };
+    persist();
+  }
+  function clearOverride(indKey, param) {
+    const k = keyOf(indKey, param);
+    const next = { ...overrides.value };
+    delete next[k];
+    overrides.value = next;
+    persist();
+  }
+  function clearAll() {
+    overrides.value = {};
+    persist();
+  }
+  function persist() {
+    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(overrides.value)); } catch(_) {}
+  }
+  function load() {
+    try {
+      const raw = sessionStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object') overrides.value = obj;
+      }
+    } catch(_) {}
+  }
+  function count() {
+    return Object.keys(overrides.value).length;
+  }
+
+  return {
+    overrides, getOverride, setOverride, clearOverride, clearAll,
+    load, count, keyOf,
+  };
+}
+
+// ── VISTA PREVIA DE XML (F1.3) ─────────────────────────────────────────────
+// Cachea el ZIP plantilla en memoria la primera vez y aplica los patches
+// actuales para mostrar al usuario qué XML va a generar SQX antes de
+// descargar. Incluye diff contra los valores default.
+function usePreview(asset, overrides=null) {
+  const { ref, computed } = Vue;
+  const cachedZip = ref(null);          // Uint8Array del ZIP original
+  const originalXml = ref(null);        // string del config.xml original
+  const xmlPreview = ref('');           // string del XML parcheado
+  const previewIssues = ref([]);        // errores del validatePatchedDoc
+  const diffLines = ref([]);            // [{type:'add'|'mod'|'same', text}]
+  const loading = ref(false);
+  const expanded = ref(false);
+
+  // Cargar y cachear ZIP solo la primera vez
+  async function loadZipIfNeeded() {
+    if (cachedZip.value) return true;
+    try {
+      const resp = await fetch(BSG_ZIP_URL, { signal: AbortSignal.timeout(15000) });
+      if (!resp.ok) throw new Error(`ZIP no accesible (${resp.status})`);
+      cachedZip.value = new Uint8Array(await resp.arrayBuffer());
+      const { raw } = await extractZipEntry(cachedZip.value);
+      originalXml.value = new TextDecoder('utf-8').decode(raw);
+      return true;
+    } catch (e) {
+      console.warn('[bsg] preview: no se pudo cargar ZIP:', e.message);
+      return false;
+    }
+  }
+
+  // Generar preview aplicando los patches actuales
+  async function refresh() {
+    if (loading.value) return;
+    loading.value = true;
+    try {
+      const ok = await loadZipIfNeeded();
+      if (!ok || !originalXml.value) {
+        previewIssues.value = ['No se pudo cargar BlockSettings.zip'];
+        return;
+      }
+      const patches = buildPatchList(asset.ranges.value, asset.activeKitKey?.value, overrides ? overrides.overrides.value : null);
+      const result = applyPatchesToXml(originalXml.value, patches);
+      xmlPreview.value = result.xmlString;
+      if (result.doc) {
+        previewIssues.value = validatePatchedDoc(result.doc, patches);
+      } else {
+        previewIssues.value = validatePatchedString(result.xmlString, patches);
+      }
+      diffLines.value = computeXmlDiff(originalXml.value, result.xmlString);
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  // Resumen: total patches, indicadores únicos, bloques tocados, líneas modificadas
+  const summary = computed(() => {
+    if (!diffLines.value.length) return null;
+    const mod = diffLines.value.filter(l => l.type === 'mod' || l.type === 'add').length;
+    return {
+      totalLines: diffLines.value.length,
+      modifiedLines: mod,
+    };
+  });
+
+  // Fragmento de las primeras N líneas modificadas
+  const diffSnippet = computed(() => {
+    return diffLines.value.filter(l => l.type !== 'same').slice(0, 80);
+  });
+
+  return {
+    xmlPreview, previewIssues, diffLines, diffSnippet, summary,
+    loading, expanded, refresh, loadZipIfNeeded,
+  };
+}
+
+// Diff línea-a-línea entre XML original y parcheado. Estrategia simple:
+// parte el XML en bloques `<Block ...>...</Block>` y compara; si difieren
+// en algún subatributo minValue/maxValue/step, marca como 'mod'.
+function computeXmlDiff(originalXml, patchedXml) {
+  const out = [];
+  // Extraer pares Block … /Block en orden
+  const blockRe = /<Block\b[^>]*>[\s\S]*?<\/Block>/g;
+  const origBlocks = originalXml.match(blockRe) || [];
+  const patBlocks  = patchedXml.match(blockRe)  || [];
+  const maxLen = Math.max(origBlocks.length, patBlocks.length);
+  for (let i = 0; i < maxLen; i++) {
+    const o = origBlocks[i] || '';
+    const p = patBlocks[i]  || '';
+    if (o === p) {
+      // Solo guardamos el primer "same" de cada bloque para no saturar
+      out.push({ type: 'same', text: o.slice(0, 120) + (o.length > 120 ? '…' : '') });
+    } else if (!o) {
+      out.push({ type: 'add', text: p.slice(0, 120) + (p.length > 120 ? '…' : '') });
+    } else if (!p) {
+      out.push({ type: 'rem', text: o.slice(0, 120) + (o.length > 120 ? '…' : '') });
+    } else {
+      out.push({ type: 'mod', text: p.slice(0, 120) + (p.length > 120 ? '…' : '') });
+    }
+  }
+  return out;
+}
+
+function useTable(cfg, cal, asset, overrides=null) {
   const { ref, computed } = Vue;
   const showDefaults    = ref(false);
   const tableFilter     = ref('');
@@ -1547,10 +1880,11 @@ function useTable(cfg, cal, asset) {
   const activeKitIndicators = computed(() => null);  // kit filter ahora va por key
   // (no usado, conservado por compat conceptual)
 
-  // tableRows: convierte patches en filas para la tabla
+  // tableRows: convierte patches en filas para la tabla. F1.4: aplica overrides.
   const tableRows = computed(() => {
     if (!asset.ranges.value.cci) return [];
-    const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value);
+    const overridesMap = overrides ? overrides.overrides.value : null;
+    const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overridesMap);
     const seen = new Set();
     const rows = [];
     const dp = asset.defaultParams.value || {};
@@ -1673,25 +2007,41 @@ function useTable(cfg, cal, asset) {
 }
 
 function useUI(cfg, cal, asset, history) {
-  function toast(msg, type = 'success', title = null) {
+  function toast(msg, type = 'success', title = null, ttl = null, actions = null) {
     const container = document.querySelector('.bsg-toast-container');
     if (!container) return;
     const el = document.createElement('div');
     el.className = 'bsg-toast bsg-toast-' + type;
     const icons = { success: '✓', error: '✕', info: 'ℹ', warn: '⚠' };
+    const actionsHtml = (actions && actions.length)
+      ? `<div class="bsg-toast-actions">${actions.map((a, i) =>
+          `<button class="bsg-toast-btn ${a.kind === 'danger' ? 'bsg-toast-btn-danger' : ''}" data-act="${i}">${a.label}</button>`
+        ).join('')}</div>`
+      : '';
     el.innerHTML = `
       <span class="bsg-toast-icon" aria-hidden="true">${icons[type] || '•'}</span>
       <div class="bsg-toast-body">
         ${title ? `<div class="bsg-toast-title">${title}</div>` : ''}
         <div class="bsg-toast-msg">${msg}</div>
+        ${actionsHtml}
       </div>`;
     container.appendChild(el);
     requestAnimationFrame(() => el.classList.add('show'));
-    const ttl = type === 'error' ? 6000 : 3500;
+    if (actions && actions.length) {
+      actions.forEach((a, i) => {
+        el.querySelector(`[data-act="${i}"]`).addEventListener('click', () => {
+          try { a.action && a.action(); } catch(_) {}
+          el.classList.remove('show');
+          setTimeout(() => el.remove(), 300);
+        });
+      });
+    }
+    const finalTtl = ttl || (type === 'error' ? 6000 : type === 'warn' ? 5000 : 3500);
     setTimeout(() => {
+      if (!el.isConnected) return;
       el.classList.remove('show');
       setTimeout(() => el.remove(), 300);
-    }, ttl);
+    }, finalTtl);
   }
 
   function updateScrollShadow() {
@@ -1710,7 +2060,7 @@ function useUI(cfg, cal, asset, history) {
   function setHistInterval(v)   { cfg.histInterval.value = v;     cfg.saveConfig(); if (asset.state.value === 'ready') asset.analyze(onAnalyzeSuccess); }
   function setHistRange(v)      { cfg.histRange.value = v;        cfg.saveConfig(); if (asset.state.value === 'ready') asset.analyze(onAnalyzeSuccess); }
   function setStrategyMode(k)   { cal.setStrategyMode(k);         if (asset.state.value === 'ready') asset.analyze(onAnalyzeSuccess); }
-  function setKit(k)            { cal.setKit(k);                  if (asset.state.value === 'ready') asset.analyze(onAnalyzeSuccess); }
+  function setKit(k)            { cal.toggleKit(k);               if (asset.state.value === 'ready') asset.analyze(onAnalyzeSuccess); }
 
   function useRecommended() {
     cfg.histInterval.value = '1d';
@@ -1767,7 +2117,7 @@ function useUI(cfg, cal, asset, history) {
     }
     cfg.tfLabel.value = entry.tf;
     cal.strategyMode.value = entry.mode;
-    cal.activeKit.value = entry.kit || '';
+    cal.activeKit.value = Array.isArray(entry.kit) ? entry.kit.filter(k => KITS[k]) : (entry.kit ? [entry.kit] : []);
     if (entry.interval) cfg.histInterval.value = entry.interval;
     if (entry.range) cfg.histRange.value = entry.range;
     cfg.saveConfig();
@@ -1776,10 +2126,22 @@ function useUI(cfg, cal, asset, history) {
   }
 
   function confirmClearHistory() {
-    if (confirm(`¿Borrar las ${history.calibrationHistory.value.length} entradas del historial?`)) {
-      history.clearHistory();
-      toast('Historial borrado', 'info');
-    }
+    // F0.5: toast con acciones inline (no bloqueante, no rompe UX)
+    const n = history.calibrationHistory.value.length;
+    if (n === 0) { toast('El historial ya está vacío', 'info'); return; }
+    toast(
+      `¿Borrar las ${n} entradas del historial?`,
+      'warn',
+      '🗑 Historial',
+      8000,
+      [
+        { label: 'Cancelar', action: () => {} },
+        { label: 'Borrar', kind: 'danger', action: () => {
+            history.clearHistory();
+            toast('Historial borrado', 'info');
+          }},
+      ]
+    );
   }
 
   async function copyToClipboard(text) {
@@ -1804,7 +2166,7 @@ function useUI(cfg, cal, asset, history) {
   };
 }
 
-function useDownload(cfg, cal, asset, table) {
+function useDownload(cfg, cal, asset, table, overrides=null) {
   function buildCsv() {
     const headers = ['indicator','param','min','max','step','def_min','def_max','blocks_count'];
     const lines = [headers.join(',')];
@@ -1867,19 +2229,23 @@ function useDownload(cfg, cal, asset, table) {
       const zipBytes = new Uint8Array(await resp.arrayBuffer());
       const { filename, raw } = await extractZipEntry(zipBytes);
       const xmlString = new TextDecoder('utf-8').decode(raw);
-      const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value);
-      const modXml = applyPatchesToXml(xmlString, patches);
+      const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null);
+      const modResult = applyPatchesToXml(xmlString, patches);
+      const modXml = modResult.xmlString;
 
-      // Validar antes de empaquetar
-      if (typeof DOMParser !== 'undefined') {
-        const doc = new DOMParser().parseFromString(modXml, 'application/xml');
-        const errs = validatePatchedDoc(doc, patches);
-        if (errs.length) {
-          asset.errMsg.value = `Validación encontró ${errs.length} problema(s):\n` + errs.slice(0, 8).join('\n') + (errs.length > 8 ? `\n... y ${errs.length - 8} más` : '');
-          asset.state.value = 'ready';
-          ui.toast(`${errs.length} problemas de validación`, 'error', '✕ XML inválido');
-          return;
-        }
+      // F0.4: validación corre siempre (DOMParser y regex). Si el doc no se
+      // pudo construir (regex path sin DOMParser), hacemos validación ligera.
+      let errs = [];
+      if (modResult.doc) {
+        errs = validatePatchedDoc(modResult.doc, patches);
+      } else {
+        errs = validatePatchedString(modXml, patches);
+      }
+      if (errs.length) {
+        asset.errMsg.value = `Validación encontró ${errs.length} problema(s):\n` + errs.slice(0, 8).join('\n') + (errs.length > 8 ? `\n... y ${errs.length - 8} más` : '');
+        asset.state.value = 'ready';
+        ui.toast(`${errs.length} problemas de validación`, 'error', '✕ XML inválido');
+        return;
       }
 
       const modBytes = new TextEncoder().encode(modXml);
@@ -1888,7 +2254,8 @@ function useDownload(cfg, cal, asset, table) {
         { filename: 'config.original.xml', rawBytes: raw },
       ]);
       const sym = cfg.selectedSym.value?.sym || 'custom';
-      const kitSuffix = cal.activeKit.value ? '_' + cal.activeKit.value : '';
+      const kitStr = cal.activeKit.value.join('-');
+      const kitSuffix = kitStr ? '_' + kitStr : '';
       const filename2 = `BlockSettings_${sym}_${cfg.tfLabel.value}_${cal.strategyMode.value}${kitSuffix}.sqb`;
       const blob = new Blob([newZip], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
@@ -1940,9 +2307,12 @@ function bsgInit() {
       const cal      = useCalibration(cfg);
       const asset    = useAssetData(cfg, cal);
       const history  = useHistory(cfg, cal, asset);
-      const table    = useTable(cfg, cal, asset);
+      const overrides= useOverrides();                        // F1.4
+      const table    = useTable(cfg, cal, asset, overrides); // F1.4
       const ui       = useUI(cfg, cal, asset, history);
-      const download = useDownload(cfg, cal, asset, table);
+      const download = useDownload(cfg, cal, asset, table, overrides); // F1.4
+      const presets  = usePresets(cfg, cal, asset, table);   // F1.2
+      const preview  = usePreview(asset, overrides);          // F1.3+F1.4
 
       // onAnalyzeSuccess se inyecta como side-effect de asset.analyze().
       // Asi useAssetData no depende de useHistory (rompe ciclo).
@@ -1970,6 +2340,156 @@ function bsgInit() {
       // Wrappers que pasan el callback de historial
       function analyze() { return asset.analyze(onAnalyzeSuccess); }
 
+      // F1.4: estado de modo edición + handlers de override
+      const editMode = Vue.ref(false);
+      const overrideCount = Vue.computed(() => overrides.count());
+      function isRowOverridden(row) {
+        return !!overrides.getOverride(row.ind, row.param);
+      }
+      function onOverrideChange(row, field, rawVal) {
+        const v = parseFloat(rawVal);
+        if (isNaN(v)) {
+          ui.toast(`Valor inválido: ${rawVal}`, 'error', '✎ Override');
+          return;
+        }
+        const cur = overrides.getOverride(row.ind, row.param) ||
+                    { min: row.defMin ?? row.min, max: row.defMax ?? row.max, step: row.step };
+        const next = { ...cur, [field]: v };
+        // Validar min <= max
+        if (next.min != null && next.max != null && next.min > next.max) {
+          ui.toast(`min (${next.min}) no puede ser mayor que max (${next.max})`, 'error', '✎ Override');
+          return;
+        }
+        overrides.setOverride(row.ind, row.param, next);
+        ui.toast(`<strong>${row.ind}.${row.param}</strong> ${field} = ${v}`, 'success', '✎ Override', 1800);
+      }
+      function onResetRowOverride(row) {
+        overrides.clearOverride(row.ind, row.param);
+        ui.toast(`Override de <strong>${row.ind}.${row.param}</strong> restaurado`, 'info', '✎ Override', 1800);
+      }
+      function onResetAllOverrides() {
+        const n = overrideCount.value;
+        if (n === 0) return;
+        ui.toast(
+          `¿Borrar los ${n} overrides manuales?`,
+          'warn',
+          '✎ Overrides',
+          8000,
+          [
+            { label: 'Cancelar', action: () => {} },
+            { label: 'Borrar', kind: 'danger', action: () => {
+                overrides.clearAll();
+                ui.toast(`${n} overrides borrados`, 'info', '✎ Overrides');
+              }},
+          ]
+        );
+      }
+
+// F1.3: handlers de preview
+      async function onRefreshPreview() {
+        await preview.refresh();
+        if (!preview.previewIssues.value.length && preview.diffSnippet.value.length) {
+          ui.toast(`Preview: ${preview.summary.value.modifiedLines} bloques modificados`, 'success', '🔍 Preview', 2500);
+        } else if (preview.previewIssues.value.length) {
+          ui.toast(`${preview.previewIssues.value.length} problemas en preview`, 'error', '🔍 Preview');
+        }
+      }
+      async function onCopyPreview() {
+        if (!preview.xmlPreview.value) return;
+        const ok = await ui.copyToClipboard(preview.xmlPreview.value);
+        ui.toast(ok ? 'XML copiado al portapapeles' : 'No se pudo copiar', ok ? 'success' : 'error', '🔍 Preview');
+      }
+      function onDownloadPreview() {
+        if (!preview.xmlPreview.value) return;
+        const blob = new Blob([preview.xmlPreview.value], { type: 'application/xml' });
+        const url = URL.createObjectURL(blob);
+        const sym = cfg.selectedSym.value?.sym || 'preview';
+        const a = Object.assign(document.createElement('a'), {
+          href: url,
+          download: `BlockSettings_${sym}_${cfg.tfLabel.value}_preview.xml`,
+        });
+        document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+        ui.toast('XML descargado', 'success', '🔍 Preview');
+      }
+
+      // F1.1: estado local del input custom + handler
+      const customInput = Vue.ref('');
+      const customBusy  = Vue.ref(false);
+      async function onAddCustom() {
+        if (!customInput.value.trim() || customBusy.value) return;
+        customBusy.value = true;
+        try {
+          const res = await cfg.addCustomSymbol(customInput.value, ui);
+          if (res.ok) {
+            customInput.value = '';
+            ui.toast(`<strong>${res.sym.sym}</strong> añadido como ${res.assetType}`, 'success', '⭐ Custom');
+            // Auto-analizar igual que selectSymbol
+            ui.selectSymbol(res.sym);
+          } else {
+            ui.toast(res.error, 'error', '⭐ Custom');
+          }
+        } finally {
+          customBusy.value = false;
+        }
+      }
+
+      // F1.2: handlers de presets
+      async function onSavePreset() {
+        const defaultName = `${cfg.selectedSym.value?.sym || 'sym'}_${cfg.tfLabel.value}_${cal.strategyMode.value}`;
+        const name = prompt('Nombre del preset:', defaultName);
+        if (name === null) return;
+        const desc = prompt('Descripción (opcional):', '') || '';
+        const res = presets.addPreset({ name, desc });
+        if (res.ok) ui.toast(`Preset <strong>${res.entry.name}</strong> guardado`, 'success', '📚 Preset');
+        else ui.toast(res.error, 'error', '📚 Preset');
+      }
+      async function onRestorePreset(id) {
+        const res = await presets.restorePreset(id, analyze);
+        if (res.ok) ui.toast('Preset restaurado — recalibrando…', 'info', '📚 Preset');
+        else ui.toast(res.error || 'No se pudo restaurar', 'error', '📚 Preset');
+      }
+      function onRenamePreset(id) {
+        const p = presets.presets.value.find(x => x.id === id);
+        if (!p) return;
+        const newName = prompt('Nuevo nombre:', p.name);
+        if (newName === null) return;
+        const res = presets.renamePreset(id, newName);
+        if (!res.ok) ui.toast(res.error || 'No se pudo renombrar', 'error', '📚 Preset');
+      }
+      function onDuplicatePreset(id) {
+        const res = presets.duplicatePreset(id);
+        if (res.ok) ui.toast(`<strong>${res.entry.name}</strong> duplicado`, 'success', '📚 Preset');
+      }
+      function onExportPreset(id) {
+        const p = presets.exportPreset(id);
+        if (p) ui.toast(`<strong>preset_${p.name.replace(/[^A-Za-z0-9_\-]/g, '_')}.json</strong> descargado`, 'success', '📚 Preset');
+      }
+      async function onImportPresetFile(ev) {
+        const file = ev.target.files?.[0];
+        if (!file) return;
+        const res = await presets.importPreset(file);
+        if (res.ok) ui.toast(`<strong>${res.entry.name}</strong> importado`, 'success', '📚 Preset');
+        else ui.toast(res.error, 'error', '📚 Preset');
+        ev.target.value = '';
+      }
+      function confirmRemovePreset(id) {
+        const p = presets.presets.value.find(x => x.id === id);
+        if (!p) return;
+        ui.toast(
+          `¿Borrar preset "${p.name}"?`,
+          'warn',
+          '📚 Preset',
+          8000,
+          [
+            { label: 'Cancelar', action: () => {} },
+            { label: 'Borrar', kind: 'danger', action: () => {
+                presets.removePreset(id);
+                ui.toast('Preset borrado', 'info', '📚 Preset');
+              }},
+          ]
+        );
+      }
+
       onMounted(() => {
         if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
           theme.theme.value = 'dark';
@@ -1977,6 +2497,9 @@ function bsgInit() {
         }
         history.calibrationHistory.value = history.loadHistory();
         const restored = cfg.loadConfig();
+        cfg.loadCustomSymbols();   // F1.1
+        cal.loadStrategy();        // F0.3: restaurar strategyMode + activeKit persistidos
+        overrides.load();          // F1.4
         asset.loadDefaultParams();
         if (restored && cfg.selectedSym.value) {
           setTimeout(analyze, 100);
@@ -1993,11 +2516,14 @@ function bsgInit() {
         tfLabel: cfg.tfLabel, histInterval: cfg.histInterval, histRange: cfg.histRange,
         symSearch: cfg.symSearch, symGridRef: cfg.symGridRef,
         categoryKeys: cfg.categoryKeys, tfMins: cfg.tfMins, filteredSymbols: cfg.filteredSymbols,
+        customSymbols: cfg.customSymbols, addCustomSymbol: cfg.addCustomSymbol,
+        removeCustomSymbol: cfg.removeCustomSymbol,
         // calibration
         strategyMode: cal.strategyMode, activeKit: cal.activeKit,
         strategyModeList: cal.strategyModeList, kitList: cal.kitList,
         currentStrategy: cal.currentStrategy, currentKit: cal.currentKit,
         activeKitKey: cal.activeKitKey, recommendedTFs: cal.recommendedTFs,
+        toggleKit: cal.toggleKit, clearKits: cal.clearKits,
         // asset
         state: asset.state, assetInfo: asset.assetInfo, ranges: asset.ranges,
         errMsg: asset.errMsg, defaultParams: asset.defaultParams,
@@ -2021,6 +2547,17 @@ function bsgInit() {
         setHistRange: ui.setHistRange, setStrategyMode: ui.setStrategyMode, setKit: ui.setKit,
         useRecommended: ui.useRecommended, quickStart: ui.quickStart,
         toast: ui.toast, updateScrollShadow: ui.updateScrollShadow,
+        // F1.1: custom symbol input
+        customInput, customBusy, onAddCustom,
+        // F1.2: presets
+        presetsList: presets.presets,
+        onSavePreset, onRestorePreset, onRenamePreset, onDuplicatePreset,
+        onExportPreset, onImportPresetFile, confirmRemovePreset,
+        // F1.3: preview
+        preview, onRefreshPreview, onCopyPreview, onDownloadPreview,
+        // F1.4: overrides
+        editMode, overrideCount, isRowOverridden,
+        onOverrideChange, onResetRowOverride, onResetAllOverrides,
         // download
         analyze, download: download.download, downloadDefault: download.downloadDefault,
         exportCSV: () => download.exportCSV(ui), exportJSON: () => download.exportJSON(ui),

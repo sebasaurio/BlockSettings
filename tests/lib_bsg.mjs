@@ -19,201 +19,21 @@ export const REPO_ROOT       = resolve(__dirname, '..');
 export const CONFIG_XML_PATH = resolve(REPO_ROOT, 'extracted/config.xml');
 export const PATCHED_XML_PATH= resolve(REPO_ROOT, 'extracted/USDJPY_M15_patched.xml');
 
-// ── INDICATORS / KITS (mirror of BlockSettings.html @ lines 614, 804) ─────
-export const INDICATORS = {
-  cci: {
-    label: 'CCI',
-    blocks: ['CCIChangesDown','CCIChangesUp','CCIRising','CCIFalling','CCIHigher','CCILower','CCICrossUp','CCICrossDown','Indicators.CCI','WoodiesCCIZeroLineBreakDown','WoodiesCCIZeroLineBreakUP'],
-    kit: ['trend', 'reversion'],
-    params: {
-      '#Period#': { range: 'cci.period' },
-      '#Level#':  { blocks: ['CCIHigher','CCILower','CCICrossUp','CCICrossDown'],
-                    range: (r) => ({ min: -r.cci.level.max, max: r.cci.level.max, step: r.cci.level.step }) },
-    },
-  },
-  rsi: {
-    label: 'RSI',
-    blocks: ['RSIChangesDown','RSIChangesUp','RSIRising','RSIFalling','RSIHigher','RSILower','RSICrossUp','RSICrossDown','Indicators.RSI'],
-    kit: ['trend', 'reversion'],
-    params: { '#Period#': { range: 'rsi.period' } },
-  },
-  stoch: {
-    label: 'Stochastic',
-    blocks: ['StochFastKDown','StochFastKUp','StochSlowDChangesDown','StochSlowDChangesUp','StochSlowDRising','StochSlowDFalling','StochSlowDHigher','StochSlowDLower','StochFastKCrossUp','StochFastKCrossDown','StochSlowDCrossUp','StochSlowDCrossDown','Indicators.Stochastic'],
-    kit: ['reversion'],
-    params: {
-      '#KPeriod#': { range: 'stoch.kPeriod' },
-      '#DPeriod#': { range: 'stoch.dPeriod' },
-      '#Slowing#': { range: 'stoch.slowing' },
-    },
-  },
-  macd: {
-    label: 'MACD',
-    blocks: ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'],
-    kit: ['trend'],
-    params: {
-      '#Fast#':   { range: 'macd.fast' },
-      '#Slow#':   { range: 'macd.slow' },
-      '#Smooth#': { range: 'macd.smooth' },
-    },
-  },
-  bb: {
-    label: 'BollingerBands',
-    blocks: ['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'],
-    kit: ['trend', 'reversion', 'breakout', 'volatility'],
-    params: {
-      '#Period#':    { range: 'bb.period' },
-      '#Deviation#': { range: 'bb.deviation' },
-    },
-  },
-  atr: {
-    label: 'ATR',
-    blocks: ['ATRChangesDown','ATRChangesUp','ATRRising','ATRFalling','ATRHigher','ATRLower','ATRCrossUp','ATRCrossDown','Indicators.ATR','Indicators.MTATR','Stop/Limit Price Ranges.ATR','Stop/Limit Price Ranges.MTATR'],
-    kit: ['trend', 'breakout', 'volatility'],
-    params: { '#Period#': { range: 'atr.period' } },
-  },
-  ma: {
-    label: 'Moving Averages',
-    blocks: ['Indicators.SMA','Indicators.EMA','Indicators.TEMA'],
-    kit: ['trend'],
-    params: { '#Period#': { range: 'ma.period' } },
-  },
-  adx: {
-    label: 'ADX',
-    blocks: ['ADXChangesDown','ADXChangesUp','ADXRising','ADXFalling','ADXHigher','ADXLower','ADXCrossUp','ADXCrossDown','Indicators.ADX'],
-    kit: ['trend'],
-    params: { '#Period#': { range: 'adx.period' } },
-  },
-  vwap: {
-    label: 'VWAP',
-    blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'],
-    kit: ['breakout'],
-    params: { '#VWAPPeriod#': { range: 'vwap.period' } },
-  },
-  avwap: {
-    label: 'AnchoredVWAP',
-    blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'],
-    kit: ['breakout', 'volatility'],
-    params: { '#StdDevMult#': { range: 'avwap.stdDev' } },
-  },
-  psar: {
-    label: 'ParabolicSAR',
-    blocks: ['Indicators.ParabolicSAR','PSARBarHigher','PSARBarLower','Stop/Limit Price Levels.ParabolicSAR'],
-    kit: ['trend'],
-    params: {
-      '#Step#':    { range: 'psar.step' },
-      '#Maximum#': { range: 'psar.maximum' },
-    },
-  },
-  generic: {
-    label: 'Generic Oscillators',
-    blocks: ['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],
-    kit: ['reversion', 'breakout', 'volatility'],
-    params: { '#Period#': { range: 'generic.period' } },
-  },
-  maAdvanced: {
-    label: 'MA Advanced',
-    blocks: ['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],
-    kit: ['trend'],
-    params: { '#Period#': { range: 'ma.period' } },
-  },
-  osma: {
-    label: 'OSMA',
-    blocks: ['Indicators.OSMA'],
-    kit: ['trend'],
-    params: {
-      '#FastEMA#':     { range: 'macd.fast' },
-      '#SlowEMA#':     { range: 'macd.slow' },
-      '#SignalPeriod#': { range: 'macd.smooth' },
-    },
-  },
-  qqe: {
-    label: 'QQE',
-    blocks: ['Indicators.QQE'],
-    kit: ['volatility'],
-    params: { '#RSIPeriod#': { range: 'rsi.period' } },
-  },
-  supertrend: {
-    label: 'SuperTrend',
-    blocks: ['Indicators.SuperTrend'],
-    kit: ['trend'],
-    params: { '#ATRPeriod#': { range: 'atr.period' } },
-  },
-  kc: {
-    label: 'KeltnerChannel',
-    blocks: ['Indicators.KeltnerChannel'],
-    kit: ['reversion', 'breakout', 'volatility'],
-    params: {
-      '#Period#':    { range: 'atr.period' },
-      '#Deviation#': { range: 'bb.deviation' },
-    },
-  },
-  wavetrend: {
-    label: 'WaveTrend',
-    blocks: ['Indicators.WaveTrend'],
-    kit: ['volatility'],
-    params: {
-      '#ChannelLength#': { range: 'wavetrend.channel' },
-      '#AverageLength#': { range: 'wavetrend.average' },
-    },
-  },
-  ichimoku: {
-    label: 'Ichimoku',
-    blocks: ['Indicators.Ichimoku'],
-    kit: ['trend'],
-    params: {
-      '#TenkanPeriod#': { range: 'ichimoku.tenkan' },
-      '#KijunPeriod#':  { range: 'ichimoku.kijun' },
-      '#SenkouPeriod#': { range: 'ichimoku.senkou' },
-    },
-  },
-  kama: {
-    label: 'KAMA',
-    blocks: ['Indicators.KAMA'],
-    kit: ['trend'],
-    params: {
-      '#ERPeriod#':    { range: 'kama.er' },
-      '#ShortPeriod#': { range: 'kama.short' },
-      '#LongPeriod#':  { range: 'kama.long' },
-    },
-  },
-  stc: {
-    label: 'SchaffTrendCycle',
-    blocks: ['Indicators.SchaffTrendCycle'],
-    kit: ['reversion'],
-    params: {
-      '#StochPeriod#': { range: 'stc.stoch' },
-      '#FastPeriod#':  { range: 'stc.fast' },
-      '#SlowPeriod#':  { range: 'stc.slow' },
-    },
-  },
-  laguerre: {
-    label: 'LaguerreRSI',
-    blocks: ['Indicators.LaguerreRSI'],
-    kit: ['reversion'],
-    params: { '#Gamma#': { range: 'laguerre.gamma' } },
-  },
-  srpercentrank: {
-    label: 'SRPercentRank',
-    blocks: ['Indicators.SRPercentRank'],
-    kit: ['reversion'],
-    params: {
-      '#Length#':    { range: 'generic.period' },
-      '#ATRPeriod#': { range: 'atr.period' },
-    },
-  },
-};
+// F3.1: importar desde la fuente única de verdad (data/bsg-data.mjs).
+// Antes estas constantes estaban duplicadas aquí Y en index.html. Ahora
+// ambos consumen el mismo archivo. Si añadís un indicador, editás solo
+// data/bsg-data.mjs.
+import {
+  INDICATORS,
+  KITS,
+  SYMBOL_LIST,
+  TF_OPTIONS,
+  STRATEGY_MODES,
+  TYPE_NAMES,
+  IND_NAME,
+} from '../data/bsg-data.mjs';
 
-export const KITS = {
-  trend:      { key:'trend',      label:'Trend Following' },
-  reversion:  { key:'reversion',  label:'Mean Reversion' },
-  breakout:   { key:'breakout',   label:'Breakout' },
-  volatility: { key:'volatility', label:'Volatility' },
-};
-// Auto-derive indicatorKeys per kit (mirror of HTML @ 824)
-for (const kit of Object.values(KITS)) {
-  kit.indicatorKeys = Object.keys(INDICATORS).filter(k => INDICATORS[k].kit?.includes(kit.key));
-}
+export { INDICATORS, KITS, SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, TYPE_NAMES, IND_NAME };
 
 // ── FUTURES / INDEX / COMM MAPS (mirror of BlockSettings.html @ 886) ──────
 export const FUTURES_MAP = {NQ:'NQ=F',ES:'ES=F',YM:'YM=F',RTY:'RTY=F',CL:'CL=F',GC:'GC=F',SI:'SI=F',NG:'NG=F',ZB:'ZB=F',ZN:'ZN=F',MNQ:'NQ=F',MES:'ES=F',MCL:'CL=F',MGC:'GC=F','6B':'6B=F','6E':'6E=F','6J':'6J=F','6A':'6A=F','6C':'6C=F','6S':'6S=F','6M':'6M=F','6N':'6N=F',HG:'HG=F',PL:'PL=F',PA:'PA=F',ZC:'ZC=F',ZW:'ZW=F',ZS:'ZS=F',LE:'LE=F',GF:'GF=F'};

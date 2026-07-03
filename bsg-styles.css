@@ -225,6 +225,59 @@ table.bsg-ranges tr:hover td{background:var(--surface2)}
 .bsg-toast-error{border-left-color:var(--danger)}
 .bsg-toast-info{border-left-color:var(--primary)}
 .bsg-toast-warn{border-left-color:#f59e0b}
+/* F0.5: acciones inline en toast (e.g. confirmar borrado de historial) */
+.bsg-toast-actions{display:flex;gap:6px;margin-top:8px}
+.bsg-toast-btn{padding:4px 10px;border:1px solid var(--border);border-radius:6px;
+  background:var(--surface2);color:var(--text);font-size:11px;cursor:pointer;
+  font-weight:600;transition:all .15s}
+.bsg-toast-btn:hover{background:var(--primary);color:#fff;border-color:var(--primary)}
+.bsg-toast-btn-danger:hover{background:var(--danger);border-color:var(--danger)}
+
+/* F1.2: presets */
+.bsg-preset-desc{font-size:10px;color:var(--muted);margin-top:3px;
+  font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.bsg-preset-actions{display:flex;gap:4px;padding:4px 10px 8px;justify-content:flex-end;
+  border-top:1px dashed var(--border);margin-top:-2px}
+.bsg-preset-action-btn{background:transparent;border:none;color:var(--muted);
+  cursor:pointer;padding:3px 7px;border-radius:4px;font-size:12px;transition:all .15s}
+.bsg-preset-action-btn:hover{background:var(--primary);color:#fff}
+.bsg-preset-action-danger:hover{background:var(--danger);color:#fff}
+
+/* F1.5.a: multi-kit */
+.bsg-kit-check{margin-left:auto;color:var(--success);font-weight:700;font-size:13px}
+
+/* F1.3: vista previa XML */
+.bsg-preview-card{margin-top:0}
+.bsg-diff-line{display:flex;gap:8px;padding:1px 0;white-space:pre-wrap;
+  word-break:break-all;font-family:monospace}
+.bsg-diff-marker{flex-shrink:0;width:14px;text-align:center;font-weight:700;
+  user-select:none}
+.bsg-diff-same{color:var(--muted);opacity:.6}
+.bsg-diff-mod{color:var(--text);background:rgba(254,243,199,.4);
+  border-left:3px solid #f59e0b;padding-left:6px;margin:1px 0}
+.bsg-diff-add{color:var(--success);background:rgba(22,163,74,.08);
+  border-left:3px solid var(--success);padding-left:6px}
+.bsg-diff-rem{color:var(--danger);background:rgba(220,38,38,.08);
+  border-left:3px solid var(--danger);padding-left:6px}
+[data-theme="dark"] .bsg-diff-mod{background:rgba(245,158,11,.18)}
+[data-theme="dark"] .bsg-diff-add{background:rgba(22,163,74,.18)}
+[data-theme="dark"] .bsg-diff-rem{background:rgba(220,38,38,.18)}
+
+/* F1.4: override manual de rangos */
+.bsg-override-input{width:62px;padding:3px 6px;border:1px solid var(--primary);
+  border-radius:5px;background:var(--surface);color:var(--text);font-size:11px;
+  font-family:monospace;font-weight:600}
+.bsg-override-input:focus{outline:none;box-shadow:0 0 0 2px var(--primary-light)}
+.bsg-step-input{width:54px}
+.bsg-row-reset{background:transparent;border:none;color:var(--muted);
+  cursor:pointer;padding:2px 5px;border-radius:4px;font-size:11px;
+  margin-left:4px;transition:all .15s}
+.bsg-row-reset:hover{background:var(--primary);color:#fff}
+.bsg-overridden{background:rgba(245,158,11,.06)}
+.bsg-overrides-badge{color:#f59e0b;font-weight:600;display:inline-flex;
+  align-items:center;background:rgba(245,158,11,.08);padding:3px 8px;
+  border-radius:12px;border:1px solid rgba(245,158,11,.3)}
+[data-theme="dark"] .bsg-overridden{background:rgba(245,158,11,.12)}
 
 /* ── SEARCH INPUT ──────────────────────────────────── */
 .bsg-search{width:100%;padding:7px 10px;border:1px solid var(--border);
