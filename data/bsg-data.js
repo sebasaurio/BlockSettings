@@ -199,13 +199,13 @@
       label: 'VWAP',
       blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'],
       kit: ['breakout'],
-      params: { '#VWAPPeriod#': { range: 'vwap.period' } }
+      params: { '#VWAPPeriod#': { blocks: ['Indicators.VWAP'], range: 'vwap.period' } }
     },
     avwap: {
       label: 'AnchoredVWAP',
       blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'],
       kit: ['breakout', 'volatility'],
-      params: { '#StdDevMult#': { range: 'avwap.stdDev' } }
+      params: { '#StdDevMult#': { blocks: ['Indicators.AnchoredVWAP'], range: 'avwap.stdDev' } }
     },
     psar: {
       label: 'ParabolicSAR',

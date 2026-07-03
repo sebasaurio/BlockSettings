@@ -19,19 +19,21 @@ function freshRanges() {
 
 console.log('═══ buildPatchList() ═══');
 
-// ── Canonical regression: 41 patches and 118 block keys, no kit ───────
+// ── Canonical regression: 41 patches and 106 block keys, no kit ───────
+// (block count was 118 before Jul 2026; reduced after vwap/avwap params
+// declared blocks explicitly to fix false-positive validation issues)
 t('canonical: 41 patches with no kit (USDJPY M15, day, no vol)', () => {
   const r = freshRanges();
   const patches = buildPatchList(r);
   assert.equal(patches.length, 41, `expected 41 patches, got ${patches.length}`);
 });
 
-t('canonical: 118 unique block keys with no kit', () => {
+t('canonical: 106 unique block keys with no kit', () => {
   const r = freshRanges();
   const patches = buildPatchList(r);
   const keys = new Set();
   for (const p of patches) for (const b of p.blocks) keys.add(b);
-  assert.equal(keys.size, 118, `expected 118 unique block keys, got ${keys.size}`);
+  assert.equal(keys.size, 106, `expected 106 unique block keys, got ${keys.size}`);
 });
 
 // ── Each patch has the right shape ──────────────────────────────────────
