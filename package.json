@@ -1,0 +1,28 @@
+{
+  "name": "blockssettings",
+  "version": "1.0.0",
+  "description": "Herramienta standalone (HTML + Vue 3) que calibra los rangos de los bloques del **StrategyQuant X AlgoWizard** (`*.sqb`) según el símbolo y timeframe, y produce un `.sqb` parcheado listo para importarlo en SQX.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sebasaurio/BlockSettings.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/sebasaurio/BlockSettings/issues"
+  },
+  "homepage": "https://github.com/sebasaurio/BlockSettings#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.61.1"
+  }
+}

@@ -977,49 +977,80 @@ async function extractZipEntry(zipBytes){
   return {filename:fn,raw};
 }
 
-async function buildZip(filename,rawBytes){
-  const fnBytes=new TextEncoder().encode(filename);
-  const comp=await deflate(rawBytes);
-  const crc=CRC32(rawBytes);
-  const lfh=[
-    0x50,0x4b,0x03,0x04,  // signature
-    20,0,                  // version needed
-    0,0,                   // flags
-    8,0,                   // method: DEFLATE
-    0,0,                   // last mod time
-    0,0,                   // last mod date
-    ...le32(crc),
-    ...le32(comp.length),
-    ...le32(rawBytes.length),
-    ...le16(fnBytes.length),
-    ...le16(0),            // extra field length
-    ...fnBytes
+async function buildZip(entries){
+  // entries: Array<{ filename: string, rawBytes: Uint8Array }>
+  // Construye un ZIP multi-archivo en memoria (sin compresión externa).
+  const lfhBlocks = [];
+  const cdBlocks  = [];
+  let lfhOffset = 0;
+
+  for (const { filename, rawBytes } of entries) {
+    const fnBytes = new TextEncoder().encode(filename);
+    const comp    = await deflate(rawBytes);
+    const crc     = CRC32(rawBytes);
+
+    const lfh = [
+      0x50,0x4b,0x03,0x04,  // local file header signature
+      20,0,                  // version needed
+      0,0,                   // flags
+      8,0,                   // method: DEFLATE
+      0,0,                   // last mod time
+      0,0,                   // last mod date
+      ...le32(crc),
+      ...le32(comp.length),
+      ...le32(rawBytes.length),
+      ...le16(fnBytes.length),
+      ...le16(0),            // extra field length
+      ...fnBytes
+    ];
+    const cd = [
+      0x50,0x4b,0x01,0x02,  // central directory signature
+      20,0,                  // version made by
+      20,0,                  // version needed
+      0,0,                   // flags
+      8,0,                   // method: DEFLATE
+      0,0,                   // last mod time
+      0,0,                   // last mod date
+      ...le32(crc),
+      ...le32(comp.length),
+      ...le32(rawBytes.length),
+      ...le16(fnBytes.length),
+      ...le16(0),            // extra field length
+      ...le16(0),            // comment length
+      ...le16(0),            // disk number start
+      ...le16(0),            // internal file attributes
+      ...le32(0),            // external file attributes
+      ...le32(lfhOffset),    // relative offset of LFH
+      ...fnBytes
+    ];
+    lfhBlocks.push({ lfh, comp });
+    cdBlocks.push(cd);
+    lfhOffset += lfh.length + comp.length;
+  }
+
+  const cdStart = lfhOffset;
+  const cdSize  = cdBlocks.reduce((s, cd) => s + cd.length, 0);
+  const eocd = [
+    0x50,0x4b,0x05,0x06,    // end of central dir signature
+    0,0, 0,0,               // disk numbers
+    entries.length, 0,      // # entries on this disk
+    entries.length, 0,      // total # entries
+    ...le32(cdSize),
+    ...le32(cdStart),
+    ...le16(0)
   ];
-  const cdOff=lfh.length+comp.length;
-  const cd=[
-    0x50,0x4b,0x01,0x02,  // signature
-    20,0,                  // version made by
-    20,0,                  // version needed
-    0,0,                   // flags
-    8,0,                   // method: DEFLATE
-    0,0,                   // last mod time
-    0,0,                   // last mod date
-    ...le32(crc),
-    ...le32(comp.length),
-    ...le32(rawBytes.length),
-    ...le16(fnBytes.length),
-    ...le16(0),            // extra field length
-    ...le16(0),            // comment length
-    ...le16(0),            // disk number start
-    ...le16(0),            // internal file attributes
-    ...le32(0),            // external file attributes
-    ...le32(0),            // relative offset of LFH (always 0 — single file)
-    ...fnBytes
-  ];
-  const eocd=[0x50,0x4b,0x05,0x06,0,0,0,0,1,0,1,0,...le32(cd.length),...le32(cdOff),...le16(0)];
-  const total=new Uint8Array(lfh.length+comp.length+cd.length+eocd.length);
-  let off=0;total.set(lfh,off);off+=lfh.length;total.set(comp,off);off+=comp.length;total.set(cd,off);off+=cd.length;total.set(eocd,off);
-  return total;
+  const total = lfhOffset + cdSize + eocd.length;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const { lfh, comp } of lfhBlocks) {
+    out.set(lfh,  pos); pos += lfh.length;
+    out.set(comp, pos); pos += comp.length;
+  }
+  for (const cd of cdBlocks) {
+    out.set(cd, pos); pos += cd.length;
+  }
+  out.set(eocd, pos);
+  return out;
 }
 
 // ── DEFAULT PARAMS PARSER ────────────────────────────────────────────────

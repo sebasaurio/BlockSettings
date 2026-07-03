@@ -22,6 +22,12 @@ desktop.ini
 node_modules/
 npm-debug.log*
 
+# Playwright E2E
+playwright-report/
+test-results/
+/blob-report/
+.playwright/
+
 # Future: build artifacts / patched outputs that should not be committed
 # extracted/*_patched.xml
 
