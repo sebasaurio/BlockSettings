@@ -1169,31 +1169,33 @@ function validatePatchedDoc(doc, patches) {
 
   const touchedBlocks = new Map(); // blockKey → Set(paramKey)
   for (const p of patches) {
-    const blockEls = blocksByKey.get(p.blockKey);
-    if (!blockEls || blockEls.length === 0) {
-      issues.push(`Block no encontrado en XML: ${p.blockKey}`);
-      continue;
-    }
-    let anyFound = false;
-    for (const blockEl of blockEls) {
-      const paramEl = blockEl.querySelector(`Param[key="${cssAttrEscape(p.param)}"]`);
-      if (!paramEl) continue;
-      anyFound = true;
-      const min = paramEl.getAttribute('minValue');
-      const max = paramEl.getAttribute('maxValue');
-      const step = paramEl.getAttribute('step');
-      if (!isValid(min)) issues.push(`${p.blockKey}/${p.param}: minValue inválido (${min})`);
-      if (!isValid(max)) issues.push(`${p.blockKey}/${p.param}: maxValue inválido (${max})`);
-      if (step != null && step !== '' && !(isNum(step) && parseFloat(step) > 0)) {
-        issues.push(`${p.blockKey}/${p.param}: step inválido (${step})`);
+    for (const blockKey of p.blocks) {
+      const blockEls = blocksByKey.get(blockKey);
+      if (!blockEls || blockEls.length === 0) {
+        issues.push(`Block no encontrado en XML: ${blockKey}`);
+        continue;
       }
-      if (isNum(min) && isNum(max) && parseFloat(min) > parseFloat(max)) {
-        issues.push(`${p.blockKey}/${p.param}: min(${min}) > max(${max})`);
+      let anyFound = false;
+      for (const blockEl of blockEls) {
+        const paramEl = blockEl.querySelector(`Param[key="${cssAttrEscape(p.param)}"]`);
+        if (!paramEl) continue;
+        anyFound = true;
+        const min = paramEl.getAttribute('minValue');
+        const max = paramEl.getAttribute('maxValue');
+        const step = paramEl.getAttribute('step');
+        if (!isValid(min)) issues.push(`${blockKey}/${p.param}: minValue inválido (${min})`);
+        if (!isValid(max)) issues.push(`${blockKey}/${p.param}: maxValue inválido (${max})`);
+        if (step != null && step !== '' && !(isNum(step) && parseFloat(step) > 0)) {
+          issues.push(`${blockKey}/${p.param}: step inválido (${step})`);
+        }
+        if (isNum(min) && isNum(max) && parseFloat(min) > parseFloat(max)) {
+          issues.push(`${blockKey}/${p.param}: min(${min}) > max(${max})`);
+        }
+        if (!touchedBlocks.has(blockKey)) touchedBlocks.set(blockKey, new Set());
+        touchedBlocks.get(blockKey).add(p.param);
       }
-      if (!touchedBlocks.has(p.blockKey)) touchedBlocks.set(p.blockKey, new Set());
-      touchedBlocks.get(p.blockKey).add(p.param);
+      if (!anyFound) issues.push(`Param no encontrado: ${blockKey} → ${p.param}`);
     }
-    if (!anyFound) issues.push(`Param no encontrado: ${p.blockKey} → ${p.param}`);
   }
 
   // Constrainers: recoger rangos efectivos para validar relaciones.
@@ -1234,10 +1236,10 @@ function validatePatchedString(xmlString, patches) {
   for (const p of patches) {
     const min = p.range.min, max = p.range.max, step = p.range.step;
     if (min != null && max != null && !isNaN(parseFloat(min)) && !isNaN(parseFloat(max))) {
-      if (parseFloat(min) > parseFloat(max)) issues.push(`${p.blockKey}/${p.param}: min(${min}) > max(${max})`);
+      if (parseFloat(min) > parseFloat(max)) issues.push(`${p.indKey}/${p.param}: min(${min}) > max(${max})`);
     }
     if (step != null && step !== '' && isNaN(parseFloat(step))) {
-      issues.push(`${p.blockKey}/${p.param}: step no numérico (${step})`);
+      issues.push(`${p.indKey}/${p.param}: step no numérico (${step})`);
     }
   }
   const getRange = (indKey, paramKey) => patches.find(p => p.indKey === indKey && p.param === paramKey)?.range;
