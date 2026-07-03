@@ -33,12 +33,6 @@
     }
   ],
 
-  "functions": {
-    "api/*.js": {
-      "runtime": "edge"
-    }
-  },
-
   "rewrites": [
     { "source": "/", "destination": "/index.html" }
   ]
