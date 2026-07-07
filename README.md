@@ -192,3 +192,144 @@ Ver `tests/README.md` para detalle completo.
   navegador; no necesita librería externa más allá de Vue 3 (vía CDN).
 - **Privacidad**: la única llamada externa es a Yahoo Finance (dominio
   `query1.finance.yahoo.com` / `query2.finance.yahoo.com`).
+
+## API HTTP (Vercel Edge runtime)
+
+Además de la UI, la lógica de calibración está expuesta como dos endpoints
+serverless en Vercel Edge runtime. Pensados para IAs, CLIs, y pipelines que
+necesitan producir `.sqb` sin abrir el navegador.
+
+Ambos endpoints aceptan `GET` (query string) o `POST` (JSON). CORS abierto
+para que cualquier origen pueda llamarlos.
+
+### `POST /api/calibrate`
+
+Devuelve el `.sqb` parcheado como `application/zip`. Mismo input que la UI.
+
+**Body (JSON):**
+
+```json
+{
+  "sym":      "USDJPY",
+  "tf":       "M15",
+  "strategy": "swing",
+  "kit":      "reversion",
+  "dailyVol": 0.0085
+}
+```
+
+| Campo | Tipo | Default | Notas |
+|---|---|---|---|
+| `sym` | string | — | requerido. Ej: `EURUSD`, `BTCUSD`, `NQ`, `XAUUSD` |
+| `tf` | string | — | requerido. Uno de: `M1`, `M5`, `M15`, `M30`, `H1`, `H4`, `D1`, `W1` |
+| `strategy` | string | `day` | Uno de: `scalping`, `day`, `swing`, `position` |
+| `kit` | string \| string[] | `all` | Uno o varios de: `trend`, `reversion`, `breakout`, `volatility` |
+| `dailyVol` | number | — | Vol diaria realizada (opcional, sin ella usa `BASE_VOL`) |
+| `interval` | string | — | Solo referencia — el endpoint NO llama a Yahoo |
+| `period` | string | — | Solo referencia — el endpoint NO llama a Yahoo |
+
+**Headers de respuesta:**
+
+| Header | Ejemplo | Significado |
+|---|---|---|
+| `Content-Type` | `application/zip` | El binario `.sqb` |
+| `Content-Disposition` | `attachment; filename="BlockSettings_USDJPY_M15_swing_reversion.sqb"` | Nombre del archivo |
+| `X-SQB-Sha256` | `bdac8e33bd35…` | SHA-256 del ZIP en hex |
+| `X-SQB-Sym` | `USDJPY` | Símbolo |
+| `X-SQB-Tf` | `M15` | Timeframe |
+| `X-SQB-Strategy` | `swing` | Modo de estrategia |
+| `X-SQB-Kit` | `reversion` o `all` | Kit aplicado |
+| `X-SQB-Asset-Type` | `forex_major` | Tipo de activo clasificado |
+| `X-SQB-Eff-Mult` | `1.8` | Multiplicador efectivo (`tfMult × strategyMult`) |
+| `X-SQB-Vol-Mult` | `1.0` | Multiplicador de volatilidad |
+| `X-SQB-Tf-Mult` | `1.0` | Multiplicador de timeframe |
+| `X-SQB-Patch-Count` | `17` | Cantidad de patches aplicados |
+| `X-SQB-Bytes` | `83586` | Tamaño del ZIP en bytes |
+
+**Ejemplo curl:**
+
+```bash
+curl -X POST https://blocksettings.vercel.app/api/calibrate \
+  -H 'content-type: application/json' \
+  -d '{"sym":"USDJPY","tf":"M15","strategy":"swing","kit":"reversion","dailyVol":0.0085}' \
+  -o BlockSettings.sqb
+```
+
+### `POST /api/calibrate/preview`
+
+Mismo input, devuelve JSON describiendo **qué cambiaría** la calibración
+sin construir el `.sqb`. Útil para que una IA audite los rangos antes de
+descargar, o para depurar sin generar el binario.
+
+**Ejemplo curl:**
+
+```bash
+curl -X POST https://blocksettings.vercel.app/api/calibrate/preview \
+  -H 'content-type: application/json' \
+  -d '{"sym":"USDJPY","tf":"M15","strategy":"swing","kit":"reversion"}' | jq .meta
+```
+
+**Respuesta (resumida):**
+
+```json
+{
+  "meta": {
+    "sym": "USDJPY",
+    "tf": "M15",
+    "tfMins": 15,
+    "strategy": "swing",
+    "strategyMult": 1.8,
+    "kit": ["reversion"],
+    "kitLabel": "Mean Reversion",
+    "assetType": "forex_major",
+    "assetTypeLabel": "Forex Major",
+    "recommendedTfs": ["H4","D1"],
+    "effMult": 1.8,
+    "volMult": 1.0,
+    "tfMult": 1.0,
+    "baseVol": 0.006,
+    "baseVolMult": 1.0,
+    "dailyVolUsed": 0
+  },
+  "ranges": { "cci": { "period": { "min": 14, "max": 50, "step": 1 }, ... }, ... },
+  "patches": [
+    {
+      "indKey": "cci",
+      "label": "CCI",
+      "param": "#Period#",
+      "paramLabel": "Período",
+      "blocks": ["CCIChangesDown", ...],
+      "calibrated": { "min": 14, "max": 50, "step": 1 },
+      "defaults":   { "Indicators.CCI": { "min": "8", "max": "28", "step": "1" }, ... },
+      "blocksChanged": ["Indicators.CCI", ...]
+    },
+    ...
+  ],
+  "patchSummary": {
+    "total": 17,
+    "byIndicator": { "cci": 2, "rsi": 1, "stoch": 3, ... },
+    "changed": 4,
+    "unchanged": 13
+  },
+  "hints": {
+    "nextStep": "No dailyVol provided — using BASE_VOL. Re-call with dailyVol from Yahoo Finance for accurate calibration.",
+    "curlExample": "curl -X POST ..."
+  }
+}
+```
+
+### Tests de la API
+
+```bash
+node tests/test_core_parity.mjs   # 774 assertions: bsg-core ≡ lib_bsg.mjs
+node tests/test_api_handlers.mjs  # parse + validate + build + SHA256
+```
+
+El primer test detecta drift entre `data/bsg-core.mjs` (el módulo que
+importan los handlers) y `tests/lib_bsg.mjs` (la copia que usan los tests).
+Si pasa, la API produce los mismos rangos que el resto del proyecto.
+
+> ⚠️ `tests/regression_patched_xml.mjs` puede fallar por drift pre-existente
+> entre `lib_bsg.mjs` y el archivo committed en `extracted/USDJPY_M15_patched.xml`.
+> No está relacionado con la API. Regenerar el canonical con
+> `node tests/regression_patched_xml.mjs --update` cuando cambie la lógica.
