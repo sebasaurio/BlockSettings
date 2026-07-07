@@ -26,7 +26,7 @@ import {
   BASE_VMUL,
   parseCalibrateInput,
   validateCalibrateInput,
-} from '../data/bsg-core.mjs';
+} from '../../data/bsg-core.mjs';
 
 export const config = { runtime: 'edge' };
 
