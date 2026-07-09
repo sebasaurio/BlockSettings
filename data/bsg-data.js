@@ -131,6 +131,7 @@
   };
 
   // ── INDICATORS ───────────────────────────────────────────────────────────
+  // Réplica literal de data/bsg-data.mjs. Misma fuente de verdad.
   var INDICATORS = {
     cci: {
       label: 'CCI',
@@ -160,7 +161,7 @@
     },
     macd: {
       label: 'MACD',
-      blocks: ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainLower','MACDSignalFalling','MACDSignalRising','Indicators.MACD'],
+      blocks: ['MACDMainChangesDown','MACDMainChangesUp','MACDMainCrossAbove','MACDMainCrossBelow','MACDMainCrossAboveSignal','MACDMainCrossBelowSignal','MACDMainCrossAboveZero','MACDMainCrossBelowZero','MACDMainFalling','MACDMainRising','MACDMainHigher','MACDMainHigherSignal','MACDMainHigherZero','MACDMainLower','MACDMainLowerSignal','MACDMainLowerZero','MACDSignalFalling','MACDSignalRising','Indicators.MACD'],
       kit: ['trend'],
       params: {
         '#Fast#':   { range: 'macd.fast' },
@@ -170,7 +171,15 @@
     },
     bb: {
       label: 'BollingerBands',
-      blocks: ['Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands'],
+      blocks: [
+        'Indicators.BollingerBands','Stop/Limit Price Levels.BollingerBands',
+        'BBBarClosesAboveUp','BBBarClosesAboveDown','BBBarClosesBelowUp','BBBarClosesBelowDown',
+        'BBBarOpensAboveUp','BBBarOpensAboveUpAfterOpenBelow',
+        'BBBarOpensAboveDown','BBBarOpensAboveDownAfterOpenBelow',
+        'BBBarOpensBelowUp','BBBarOpensBelowUpAfterOpenAbove',
+        'BBBarOpensBelowDown','BBBarOpensBelowDownAfterOpenAbove',
+        'BBUpperFalling','BBUpperRising','BBLowerFalling','BBLowerRising'
+      ],
       kit: ['trend', 'reversion', 'breakout', 'volatility'],
       params: {
         '#Period#':    { range: 'bb.period' },
@@ -197,13 +206,14 @@
     },
     vwap: {
       label: 'VWAP',
-      blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising','FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP'],
+      // FastVWAP* movidos a BLOCK_CATALOG.indicatorFamilyAux (tienen #FastPeriod#/#SlowPeriod# propios).
+      blocks: ['Indicators.VWAP','CloseAboveVWAP','CloseBelowVWAP','VWAPFalling','VWAPRising'],
       kit: ['breakout'],
       params: { '#VWAPPeriod#': { blocks: ['Indicators.VWAP'], range: 'vwap.period' } }
     },
     avwap: {
       label: 'AnchoredVWAP',
-      blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP','FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP'],
+      blocks: ['Indicators.AnchoredVWAP','AnchoredVWAPFalling','AnchoredVWAPRising','CloseAboveAnchoredVWAP','CloseBelowAnchoredVWAP'],
       kit: ['breakout', 'volatility'],
       params: { '#StdDevMult#': { blocks: ['Indicators.AnchoredVWAP'], range: 'avwap.stdDev' } }
     },
@@ -218,19 +228,40 @@
     },
     generic: {
       label: 'Generic Oscillators',
-      blocks: ['Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR','Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower','Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon'],
+      blocks: [
+        'Indicators.DeMarker','Indicators.GannHiLo','Indicators.ROC','Indicators.WilliamsPR',
+        'Indicators.Reflex','Indicators.UlcerIndex','Indicators.BearsPower','Indicators.BullsPower',
+        'Indicators.Momentum','Indicators.StdDev','Indicators.Vortex','Indicators.Aroon',
+        'DEMChangesDown','DEMChangesUp','DEMCrossDown','DEMCrossUp','DEMFalling','DEMRising','DEMHigher','DEMLower',
+        'DICrossDown','DICrossUp',
+        'DIPlusChangesDown','DIPlusChangesUp','DIPlusFalling','DIPlusRising','DIPlusHigher','DIPlusLower',
+        'DIMinusChangesDown','DIMinusChangesUp','DIMinusFalling','DIMinusRising',
+        'StdDevChangesDown','StdDevChangesUp','StdDevCrossDown','StdDevCrossUp','StdDevFalling','StdDevRising','StdDevHigher','StdDevLower',
+        'MomChangesDown','MomChangesUp','MomCrossDown','MomCrossUp','MomFalling','MomRising','MomHigher','MomLower',
+        'ReflexChangesDirectionDown','ReflexChangesDirectionUP','ReflexFalling','ReflexRising',
+        'UlcerIndexDownBelowSafeLevel','UlcerIndexDownRising','UlcerIndexUPBelowSafeLevel','UlcerIndexUPRising'
+      ],
       kit: ['reversion', 'breakout', 'volatility'],
       params: { '#Period#': { range: 'generic.period' } }
     },
     maAdvanced: {
+      // LinearRegression, LWMA, SMMA, HullMovingAverage — periodo tipo MA
       label: 'MA Advanced',
-      blocks: ['Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage'],
+      blocks: [
+        'Indicators.LinearRegression','Indicators.LWMA','Indicators.SMMA','Indicators.HullMovingAverage',
+        'HMAChangesDown','HMAChangesUP','HMAFalling','HMARising',
+        'MAFalling','MARising',
+        'LinRegBarClosesAbove','LinRegBarClosesBelow',
+        'LinRegBarOpensAbove','LinRegBarOpensAboveAfterOpenBelow',
+        'LinRegBarOpensBelow','LinRegBarOpensBelowAfterOpenAbove',
+        'LinRegFalling','LinRegRising'
+      ],
       kit: ['trend'],
       params: { '#Period#': { range: 'ma.period' } }
     },
     osma: {
       label: 'OSMA',
-      blocks: ['Indicators.OSMA'],
+      blocks: ['Indicators.OSMA','OSMAChangesDown','OSMAChangesUp','OSMACrossZeroDown','OSMACrossZeroUp','OSMAFalling','OSMARising','OSMAHigherZero','OSMALowerZero'],
       kit: ['trend'],
       params: {
         '#FastEMA#':     { range: 'macd.fast' },
@@ -240,19 +271,33 @@
     },
     qqe: {
       label: 'QQE',
-      blocks: ['Indicators.QQE'],
+      blocks: [
+        'Indicators.QQE',
+        'QQEValue1ChangesDown','QQEValue1ChangesUp',
+        'QQEValue1CrossAbove','QQEValue1CrossAboveValue2','QQEValue1CrossBelow','QQEValue1CrossBelowValue2',
+        'QQEValue1Falling','QQEValue1Rising','QQEValue1Higher','QQEValue1HigherValue2','QQEValue1Lower','QQEValue1LowerValue2',
+        'QQEValue2Falling','QQEValue2Rising'
+      ],
       kit: ['volatility'],
       params: { '#RSIPeriod#': { range: 'rsi.period' } }
     },
     supertrend: {
       label: 'SuperTrend',
-      blocks: ['Indicators.SuperTrend'],
+      blocks: ['Indicators.SuperTrend','SuperTrendUPTrend','SuperTrendDownTrend','SuperTrendInRange','BarClosesAboveSuperTrend','BarClosesBelowSuperTrend'],
       kit: ['trend'],
       params: { '#ATRPeriod#': { range: 'atr.period' } }
     },
     kc: {
       label: 'KeltnerChannel',
-      blocks: ['Indicators.KeltnerChannel'],
+      blocks: [
+        'Indicators.KeltnerChannel',
+        'KCBarClosesAboveUpper','KCBarClosesAboveLower','KCBarClosesBelowUpper','KCBarClosesBelowLower',
+        'KCBarOpensAboveUpper','KCBarOpensAboveUpperAfterOpenBelow',
+        'KCBarOpensAboveLower','KCBarOpensAboveLowerAfterOpenBelow',
+        'KCBarOpensBelowUpper','KCBarOpensBelowUpperAfterOpenAbove',
+        'KCBarOpensBelowLower','KCBarOpensBelowLowerAfterOpenAbove',
+        'KCUpperFalling','KCUpperRising','KCLowerFalling','KCLowerRising'
+      ],
       kit: ['reversion', 'breakout', 'volatility'],
       params: {
         '#Period#':    { range: 'atr.period' },
@@ -261,7 +306,16 @@
     },
     wavetrend: {
       label: 'WaveTrend',
-      blocks: ['Indicators.WaveTrend'],
+      blocks: [
+        'Indicators.WaveTrend',
+        'WaveTrendMainChangesDown','WaveTrendMainChangesUp',
+        'WaveTrendMainCrossAbove','WaveTrendMainCrossAboveSignal','WaveTrendMainCrossAboveZero',
+        'WaveTrendMainCrossBelow','WaveTrendMainCrossBelowSignal','WaveTrendMainCrossBelowZero',
+        'WaveTrendMainFalling','WaveTrendMainRising',
+        'WaveTrendMainHigher','WaveTrendMainHigherSignal','WaveTrendMainHigherZero',
+        'WaveTrendMainLower','WaveTrendMainLowerSignal','WaveTrendMainLowerZero',
+        'WaveTrendSignalFalling','WaveTrendSignalRising'
+      ],
       kit: ['volatility'],
       params: {
         '#ChannelLength#': { range: 'wavetrend.channel' },
@@ -270,7 +324,13 @@
     },
     ichimoku: {
       label: 'Ichimoku',
-      blocks: ['Indicators.Ichimoku'],
+      blocks: [
+        'Indicators.Ichimoku',
+        'IchimokuTenkanKijunCrossBearish','IchimokuTenkanKijunCrossBullish',
+        'IchimokuKijunSenCrossBearish','IchimokuKijunSenCrossBullish',
+        'IchimokuSenkouSpanCrossBearish','IchimokuSenkouSpanCrossBullish',
+        'IchimokuKumoBreakoutBearish','IchimokuKumoBreakoutBullish'
+      ],
       kit: ['trend'],
       params: {
         '#TenkanPeriod#': { range: 'ichimoku.tenkan' },
@@ -280,7 +340,7 @@
     },
     kama: {
       label: 'KAMA',
-      blocks: ['Indicators.KAMA'],
+      blocks: ['Indicators.KAMA','KAMAFalling','KAMARising','BarClosesAboveKAMA','BarClosesBelowKAMA'],
       kit: ['trend'],
       params: {
         '#ERPeriod#':    { range: 'kama.er' },
@@ -290,7 +350,11 @@
     },
     stc: {
       label: 'SchaffTrendCycle',
-      blocks: ['Indicators.SchaffTrendCycle'],
+      blocks: [
+        'Indicators.SchaffTrendCycle',
+        'SchaffTrendCycleAboveLevel','SchaffTrendCycleBelowLevel',
+        'SchaffTrendCycleCrossesAboveLevel','SchaffTrendCycleCrossesBelowLevel'
+      ],
       kit: ['reversion'],
       params: {
         '#StochPeriod#': { range: 'stc.stoch' },
@@ -300,18 +364,124 @@
     },
     laguerre: {
       label: 'LaguerreRSI',
-      blocks: ['Indicators.LaguerreRSI'],
+      blocks: ['Indicators.LaguerreRSI','LaguerreRSIChangesDown','LaguerreRSIChangesUP','LaguerreRSICrossDown','LaguerreRSICrossUP','LaguerreRSIFalling','LaguerreRSIRising'],
       kit: ['reversion'],
       params: { '#Gamma#': { range: 'laguerre.gamma' } }
     },
     srpercentrank: {
       label: 'SRPercentRank',
-      blocks: ['Indicators.SRPercentRank'],
+      blocks: ['Indicators.SRPercentRank','SRPercRankAboveLevel','SRPercRankBelowLevel','SRPercRankAboveLevelXBars','SRPercRankBelowLevelXBars'],
       kit: ['reversion'],
       params: {
         '#Length#':    { range: 'generic.period' },
         '#ATRPeriod#': { range: 'atr.period' }
       }
+    },
+
+    // ─── Nuevos indicadores — agregados en F4 ─────────────────────────────
+
+    // AWO — entry eliminada. AWO blocks no tienen <Param key="#Period#"> (solo Chart/Shift).
+    // Viven ahora en BLOCK_CATALOG.indicatorFamilyAux.
+
+    bep: {
+      label: 'BearsPower',
+      blocks: ['Indicators.BearsPower','BEPChangesDown','BEPChangesUp','BEPCrossDown','BEPCrossUp','BEPFalling','BEPRising','BEPHigher','BEPLower'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    bup: {
+      label: 'BullsPower',
+      blocks: ['Indicators.BullsPower','BUPChangesDown','BUPChangesUp','BUPCrossDown','BUPCrossUp','BUPFalling','BUPRising','BUPHigher','BUPLower'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    mtatr: {
+      label: 'MTATR',
+      blocks: ['Indicators.MTATR','Stop/Limit Price Ranges.MTATR'],
+      kit: ['trend', 'volatility'],
+      params: { '#Period#': { range: 'atr.period' } }
+    },
+    averages_volume: {
+      label: 'Volume Signals',
+      blocks: ['AvgVolumeFalling','AvgVolumeRising'],
+      kit: ['breakout', 'volatility'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    wpr: {
+      label: 'Williams %R',
+      blocks: ['Indicators.WilliamsPR','WPRChangesDown','WPRChangesUp','WPRCrossDown','WPRCrossUp','WPRFalling','WPRRising','WPRHigher','WPRLower'],
+      kit: ['reversion'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    roc_formal: {
+      label: 'ROC',
+      blocks: ['Indicators.ROC','ROCFalling','ROCRising','ROCAboveLevel','ROCBelowLevel','ROCCrossesAboveLevel','ROCCrossesBelowLevel'],
+      kit: ['reversion', 'volatility'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    ker: {
+      label: 'KaufmanEfficiencyRatio',
+      blocks: ['Indicators.KaufmanEfficiencyRatio','KERaboveLevel','KERbelowLevel'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    aroon_signal: {
+      label: 'Aroon Signals',
+      blocks: ['Indicators.Aroon','AroonCrossesAbove','AroonCrossesBelow','AroonDownRiseFromBottom','AroonFallFromTop','AroonRiseFromBottom','AroonUpFallFromTop'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    vortex_signal: {
+      label: 'Vortex Signals',
+      blocks: ['Indicators.Vortex','VortexChangesTrendDown','VortexChangesTrendUP','VortexDowntrend','VortexUptrend'],
+      kit: ['trend', 'volatility'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    linreg_signal: {
+      label: 'LinearRegression Signals',
+      blocks: ['LinRegBarClosesAbove','LinRegBarClosesBelow','LinRegBarOpensAbove','LinRegBarOpensAboveAfterOpenBelow','LinRegBarOpensBelow','LinRegBarOpensBelowAfterOpenAbove','LinRegFalling','LinRegRising'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    gann_signals: {
+      label: 'Gann HiLo Signals',
+      blocks: ['GannHiLoDownTrend','GannHiLoUPTrend'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    // fractals / trueRange / volumeProfile / pivots / fibo / priceAction
+    // — entries eliminadas: sus blocks no tienen <Param key="#Period#">.
+    // Viven en BLOCK_CATALOG.indicatorFamilyAux.
+
+    maCross: {
+      label: 'MA Cross',
+      blocks: ['IndicatorAboveMA','IndicatorBelowMA','IndicatorCrossesAboveMA','IndicatorCrossesBelowMA'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'ma.period' } }
+    },
+    maBarLevels: {
+      label: 'MA Bar Levels',
+      blocks: ['MABarClosesAbove','MABarClosesBelow','MABarOpensAbove','MABarOpensAboveAfterOpenBelow','MABarOpensBelow','MABarOpensBelowAfterOpenAbove'],
+      kit: ['trend'],
+      params: { '#Period#': { range: 'ma.period' } }
+    },
+    volAux: {
+      label: 'Volume Aux',
+      blocks: ['Indicators.AvgVolume'],
+      kit: ['breakout'],
+      params: { '#Period#': { range: 'generic.period' } }
+    },
+    kcAux: {
+      label: 'MT Keltner Channel',
+      blocks: ['Indicators.MTKeltnerChannel'],
+      kit: ['volatility'],
+      params: { '#Period#': { range: 'atr.period' } }
+    },
+    rangeAux: {
+      label: 'Range Aux',
+      blocks: ['Indicators.Highest','Indicators.Lowest'],
+      kit: ['reversion', 'breakout'],
+      params: { '#Period#': { range: 'generic.period' } }
     }
   };
 
@@ -329,6 +499,142 @@
       return (INDICATORS[k].kit || []).indexOf(kitKey) !== -1;
     });
   });
+
+  // ── BLOCK_CATALOG ───────────────────────────────────────────────────────
+  // Bloques SQX existentes pero no calibrables. Réplica literal de bsg-data.mjs.
+  var BLOCK_CATALOG = {
+    time: {
+      label: 'Time & Session',
+      icon: '🕒',
+      desc: 'Bloques de calendario/intra-sesión. Sin <Param> por bloque, no calibrables.',
+      blocks: [
+        'BarDayOfMonth','BarDayOfWeek','BarDayOfWeekIs','BarDayOfWeekIsNot',
+        'BarHour','BarHourIs','BarHourIsBigger','BarHourIsSmaller',
+        'BarMinute','BarMonth','BarMonthIs','BarMonthIsNot','BarWeekOfMonth',
+        'BarOpensAboveHighestAfterOpenBelow','BarOpensAboveLowestAfterOpenBelow',
+        'BarOpensBelowHighestAfterOpenAbove','BarOpensBelowLowestAfterOpenAbove',
+        'CurrentDayOfWeek','CurrentDayOfWeekIs',
+        'CurrentHour','CurrentHourIs',
+        'CurrentMinute','CurrentMinuteIs',
+        'CurrentMonth','CurrentMonthIs',
+        'IsMonthFirstTradingDay','IsMonthLastTradingDay'
+      ]
+    },
+    prices: {
+      label: 'Prices (referencias de precio)',
+      icon: '💲',
+      desc: 'Referencias de precio raw + daily/weekly/monthly + sesión. Usados como niveles.',
+      blocks: [
+        'Prices.Ask','Prices.Bid','Prices.Close','Prices.High','Prices.Low','Prices.Open',
+        'Prices.CloseD','Prices.CloseM','Prices.CloseW',
+        'Prices.HighD','Prices.HighM','Prices.HighW',
+        'Prices.LowD','Prices.LowM','Prices.LowW',
+        'Prices.OpenD','Prices.OpenM','Prices.OpenW',
+        'Prices.SessionClose','Prices.SessionHigh','Prices.SessionLow','Prices.SessionOpen',
+        'Prices.HeikenAshiClose','Prices.HeikenAshiHigh','Prices.HeikenAshiLow','Prices.HeikenAshiOpen'
+      ]
+    },
+    stopLimitLevels: {
+      label: 'Stop / Limit Price Levels',
+      icon: '🛑',
+      desc: 'Niveles de SL/TP referenciando precios/indicadores. No calibrables por bloque.',
+      blocks: [
+        'Stop/Limit Price Levels.AnchoredVWAP',
+        'Stop/Limit Price Levels.Ask','Stop/Limit Price Levels.Bid',
+        'Stop/Limit Price Levels.Close','Stop/Limit Price Levels.High','Stop/Limit Price Levels.Low','Stop/Limit Price Levels.Open',
+        'Stop/Limit Price Levels.CloseD','Stop/Limit Price Levels.HighD','Stop/Limit Price Levels.LowD','Stop/Limit Price Levels.OpenD',
+        'Stop/Limit Price Levels.CloseM','Stop/Limit Price Levels.HighM','Stop/Limit Price Levels.LowM','Stop/Limit Price Levels.OpenM',
+        'Stop/Limit Price Levels.CloseW','Stop/Limit Price Levels.HighW','Stop/Limit Price Levels.LowW','Stop/Limit Price Levels.OpenW',
+        'Stop/Limit Price Levels.SessionClose','Stop/Limit Price Levels.SessionHigh','Stop/Limit Price Levels.SessionLow','Stop/Limit Price Levels.SessionOpen',
+        'Stop/Limit Price Levels.EMA','Stop/Limit Price Levels.SMA','Stop/Limit Price Levels.SMMA','Stop/Limit Price Levels.TEMA',
+        'Stop/Limit Price Levels.HullMovingAverage','Stop/Limit Price Levels.LWMA','Stop/Limit Price Levels.LinearRegression',
+        'Stop/Limit Price Levels.Ichimoku','Stop/Limit Price Levels.SuperTrend','Stop/Limit Price Levels.VWAP',
+        'Stop/Limit Price Levels.KAMA','Stop/Limit Price Levels.GannHiLo','Stop/Limit Price Levels.Pivots',
+        'Stop/Limit Price Levels.Fibo','Stop/Limit Price Levels.Fractal',
+        'Stop/Limit Price Levels.KeltnerChannel','Stop/Limit Price Levels.MTKeltnerChannel',
+        'Stop/Limit Price Levels.Highest','Stop/Limit Price Levels.HighestInRange',
+        'Stop/Limit Price Levels.Lowest','Stop/Limit Price Levels.LowestInRange',
+        'Stop/Limit Price Levels.TPOProfile','Stop/Limit Price Levels.VolumeProfile',
+        'Stop/Limit Price Levels.VolumeProfileCustomHours','Stop/Limit Price Levels.VolumeProfileCustomHoursMultiSession',
+        'Stop/Limit Price Levels.HeikenAshiClose','Stop/Limit Price Levels.HeikenAshiHigh',
+        'Stop/Limit Price Levels.HeikenAshiLow','Stop/Limit Price Levels.HeikenAshiOpen'
+      ]
+    },
+    stopLimitRanges: {
+      label: 'Stop / Limit Price Ranges',
+      icon: '📏',
+      desc: 'Rangos de SL/TP — ancho en pips / ATR / TrueRange / BB.',
+      blocks: [
+        'Stop/Limit Price Ranges.BBRange','Stop/Limit Price Ranges.BBWidthRatio',
+        'Stop/Limit Price Ranges.BarRange','Stop/Limit Price Ranges.BiggestRange',
+        'Stop/Limit Price Ranges.FixedPips','Stop/Limit Price Ranges.SmallestRange',
+        'Stop/Limit Price Ranges.TrueRange'
+      ]
+    },
+    position: {
+      label: 'Position Management',
+      icon: '📊',
+      desc: 'Reglas de cierre y gestión de posición.',
+      blocks: [
+        '_ExitRule_',
+        'ProfitTarget.ProfitTarget',
+        'TrailingStop.TrailingStop','TrailingStop.TrailingActivation',
+        'MoveSL2BE.MoveSL2BE','MoveSL2BE.SL2BEAddPips',
+        'StopLoss.StopLoss','ExitAfterBars.ExitAfterBars',
+        'EnterAtLimit','EnterAtMarket','EnterAtStop','EnterReverseAtMarket'
+      ]
+    },
+    logic: {
+      label: 'Logic Helpers',
+      icon: '∧',
+      desc: 'Comparadores, lógicos booleanos y cruces genéricos.',
+      blocks: [
+        'AlwaysTrue','AlwaysFalse',
+        'CrossesAbove','CrossesBelow',
+        'Equals','Not','NotEquals',
+        'IsGreater','IsGreaterCount','IsGreaterOrEqual','IsGreaterPercentil',
+        'IsLower','IsLowerCount','IsLowerOrEqual','IsLowerPercentil'
+      ]
+    },
+    woodies: {
+      label: 'Woodies CCI Sub-Patterns',
+      icon: '🪵',
+      desc: 'Sub-patrones de Woodies CCI. La familia CCI base ya está en `cci`.',
+      blocks: [
+        'WoodiesFamirDown','WoodiesFamirUP',
+        'WoodiesTrendDown','WoodiesTrendUP',
+        'WoodiesVegasTradeDown','WoodiesVegasTradeUP',
+        'WoodiesZLRDown','WoodiesZLRUP'
+      ]
+    },
+
+    // F0.6: bloques que pertenecen a una familia INDICATORS pero no son
+    // calibrables (no tienen el <Param> que declaramos en `params`).
+    indicatorFamilyAux: {
+      label: 'Indicator Family Aux (no calibrables)',
+      icon: '🧱',
+      desc: 'Bloques que pertenecen a familias de INDICATORS pero usan params distintos a Period/Length. Documentados para visibilidad.',
+      blocks: [
+        'AWOChangesDown','AWOChangesUp','AWOCrossDown','AWOCrossUp',
+        'AWOFalling','AWORising','AWOHigher','AWOLower',
+        'FastVWAPAboveSlowVWAP','FastVWAPBelowSlowVWAP',
+        'FastAnchoredVWAPAboveSlowAnchoredVWAP','FastAnchoredVWAPBelowSlowAnchoredVWAP',
+        'IsBearishFractal','IsBullishFractal',
+        'Indicators.VolumeProfileCustomHours','Indicators.VolumeProfileCustomHoursMultiSession','Indicators.TPOProfile',
+        'VPValueShiftDown','VPValueShiftUp','VPFallingPOC','VPRisingPOC',
+        'VolumeFalling','VolumeRising',
+        'FasterHMAIsAboveSlowerHMA','FasterHMAIsBelowSlowerHMA',
+        'FastKAMAAboveSlowKAMA','FastKAMABelowSlowKAMA',
+        'Indicators.HighestInRange','Indicators.LowestInRange','Indicators.Number',
+        'IsDowntrend','IsUptrend','IsFalling','IsRising',
+        'FastReflexCrossDownSlowReflex','FastReflexCrossUPSlowReflex',
+        'BullishEngulfing','Hammer','ShootingStar','DarkCloud','PiercingLine','Doji'
+      ]
+    }
+  };
+  // Nota: los CBlock_* que aparecen en SQBs parcheados NO están en BLOCK_CATALOG
+  // porque no existen en el SQB base. Si un usuario los sube, `validate` los
+  // reporta como "unused SQB blocks", que es el comportamiento correcto.
 
   // ── TYPE_NAMES ───────────────────────────────────────────────────────────
   var TYPE_NAMES = {
@@ -361,10 +667,11 @@
     STRATEGY_MODES: STRATEGY_MODES,
     INDICATORS: INDICATORS,
     KITS: KITS,
+    BLOCK_CATALOG: BLOCK_CATALOG,
     TYPE_NAMES: TYPE_NAMES,
     IND_NAME: IND_NAME,
-    VERSION: 1,
-    GENERATED_AT: '2026-06-30',
+    VERSION: 2,
+    GENERATED_AT: '2026-07-09',
   };
 
   if (typeof window !== 'undefined') {

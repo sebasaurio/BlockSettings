@@ -113,6 +113,29 @@
       </button>
     </div>
 
+    <!-- F0.6: banner cuando corre desde file:// (fetch bloqueado) -->
+    <div v-if="isFileProtocol" class="bsg-card"
+      style="border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--bg))">
+      <div style="font-size:12px;color:var(--fg);line-height:1.5">
+        ⚠ <strong>Detectado file://</strong> — el navegador bloquea
+        <code>fetch('./BlockSettings.zip')</code> desde disco.
+        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+          <button class="bsg-btn bsg-btn-outline" @click="preloadBlockSettingsZip"
+            style="font-size:11px;padding:6px 10px">
+            📁 Cargar BlockSettings.zip manualmente
+          </button>
+          <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy#file://_urls"
+            target="_blank" rel="noopener"
+            style="font-size:11px;padding:6px 10px;color:var(--muted);align-self:center">
+            ¿Por qué?
+          </a>
+        </div>
+        <div style="margin-top:8px;font-size:11px;color:var(--muted)">
+          Alternativa: <code>python -m http.server 8000</code> en esta carpeta.
+        </div>
+      </div>
+    </div>
+
     <!-- Modo de estrategia -->
     <div class="bsg-card">
       <div class="bsg-card-title">🎯 Modo de estrategia</div>
@@ -155,6 +178,33 @@
       <div v-if="activeKit.length" style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5">
         <strong>{{ activeKit.length }} kit{{ activeKit.length === 1 ? '' : 's' }} activo{{ activeKit.length === 1 ? '' : 's' }}:</strong>
         {{ activeKit.map(k => KITS[k]?.label).join(' + ') }}
+      </div>
+    </div>
+
+    <!-- F4: Blocks at a Glance — bloqueos no calibrables del SQB -->
+    <div class="bsg-card" style="margin-top:8px">
+      <div class="bsg-card-title" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between"
+        @click="catalogOpen = !catalogOpen"
+        :aria-expanded="catalogOpen"
+        role="button" tabindex="0"
+        @keydown.enter="catalogOpen = !catalogOpen"
+        @keydown.space.prevent="catalogOpen = !catalogOpen">
+        <span>🧩 Blocks at a Glance <span style="font-size:10px;color:var(--muted);font-weight:400">no calibrables · {{ catalogTotalBlocks }} bloques · {{ catalogEntries.length }} categorías</span></span>
+        <span style="font-size:14px;color:var(--muted)" aria-hidden="true">{{ catalogOpen ? '▾' : '▸' }}</span>
+      </div>
+      <div v-if="catalogOpen" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+        <details v-for="cat in catalogEntries" :key="cat.key" class="bsg-cat-details">
+          <summary style="cursor:pointer;font-size:12px;padding:4px 0;list-style:none;display:flex;align-items:center;gap:6px">
+            <span aria-hidden="true">{{ cat.icon }}</span>
+            <strong>{{ cat.label }}</strong>
+            <span style="font-size:10px;color:var(--muted);font-weight:400">({{ cat.blocks.length }})</span>
+            <span style="margin-left:auto;font-size:10px;color:var(--muted);font-weight:400">{{ cat.desc }}</span>
+          </summary>
+          <div style="padding:4px 0 4px 22px;display:flex;flex-wrap:wrap;gap:3px;max-height:120px;overflow-y:auto">
+            <code v-for="b in cat.blocks" :key="b" :title="b"
+              style="font-size:10px;padding:1px 5px;background:var(--bg-2);border-radius:3px;color:var(--fg)">{{ b }}</code>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -635,7 +685,7 @@ const CORS_PROXY     = LOCAL_PROXY ? null : 'https://corsproxy.io/?';
 // F3.1: constantes importadas desde data/bsg-data.js (fuente única).
 // Si BSG_DATA no está disponible (file:// sin servidor), fallback a {}.
 const BSG_DATA = (typeof window !== 'undefined' && window.BSG_DATA) || {};
-const { SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, INDICATORS, KITS, TYPE_NAMES, IND_NAME } = BSG_DATA;
+const { SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, INDICATORS, KITS, BLOCK_CATALOG, TYPE_NAMES, IND_NAME } = BSG_DATA;
 
 // Mantener compatibilidad con código que asume SYMBOL_LIST como objeto no-vacío.
 if (!SYMBOL_LIST || typeof SYMBOL_LIST !== 'object') {
@@ -1429,6 +1479,13 @@ function useCalibration(cfg) {
   // Compat: activeKitStr devuelve string CSV para keys que esperan string
   const activeKitStr     = computed(() => activeKit.value.join(',') || '');
 
+  // F4: Block Catalog (no calibrables)
+  const catalogOpen       = ref(false);
+  const catalogEntries    = computed(() => Object.entries(BLOCK_CATALOG || {})
+    .map(([key, def]) => ({ key, ...def })));
+  const catalogTotalBlocks = computed(() => catalogEntries.value
+    .reduce((a, c) => a + c.blocks.length, 0));
+
   // TFs recomendados segun el modo de estrategia
   const recommendedTFs = computed(() => {
     const sug = currentStrategy.value.suggestedTF;
@@ -1491,6 +1548,8 @@ function useCalibration(cfg) {
     strategyMode, activeKit,
     strategyModeList, kitList, currentStrategy, currentKit,
     activeKitKey, activeKitStr,
+    // F4: Block Catalog
+    catalogOpen, catalogEntries, catalogTotalBlocks,
     recommendedTFs,
     setStrategyMode: (k) => { strategyMode.value = k; saveStrategy(); },
     toggleKit, clearKits,
@@ -1532,17 +1591,17 @@ function useAssetData(cfg, cal) {
   }
 
   // Carga el XML plantilla en background para tener defaultParams disponibles
-  // para el diff. Si falla, el toggle "Comparar" simplemente no muestra nada.
+  // para el diff. Si el fetch falla (file:// sin servidor) intenta el fallback
+  // de file-picker; si también falla, el toggle "Comparar" no muestra nada.
   function loadDefaultParams() {
-    fetch(BSG_ZIP_URL)
-      .then(r => r.ok ? r.arrayBuffer() : null)
-      .then(buf => buf ? extractZipEntry(new Uint8Array(buf)) : null)
+    getZipBytes()
+      .then(buf => extractZipEntry(new Uint8Array(buf)))
       .then(entry => entry ? new TextDecoder('utf-8').decode(entry.raw) : null)
       .then(xml => { if (xml) defaultParams.value = parseDefaultParams(xml); })
       .catch(() => {});
   }
 
-  return { state, assetInfo, ranges, errMsg, defaultParams, analyze, loadDefaultParams };
+  return { state, assetInfo, ranges, errMsg, defaultParams, analyze, loadDefaultParams, refreshDefaultParams: loadDefaultParams };
 }
 
 function useHistory(cfg, cal, asset) {
@@ -2257,9 +2316,7 @@ function useDownload(cfg, cal, asset, table, ui, overrides=null) {
     asset.state.value = 'generating';
     asset.errMsg.value = '';
     try {
-      const resp = await fetch(BSG_ZIP_URL, { signal: AbortSignal.timeout(15000) });
-      if (!resp.ok) throw new Error(`No se pudo cargar BlockSettings.zip (${resp.status})\nVerifica que el archivo esté en: ${BSG_ZIP_URL}`);
-      const zipBytes = new Uint8Array(await resp.arrayBuffer());
+      const zipBytes = new Uint8Array(await getZipBytes());
       const { filename, raw } = await extractZipEntry(zipBytes);
       const xmlString = new TextDecoder('utf-8').decode(raw);
       const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null);
@@ -2297,30 +2354,167 @@ function useDownload(cfg, cal, asset, table, ui, overrides=null) {
       asset.state.value = 'ready';
       ui.toast(`<strong>${filename2}</strong><br>${patches.length} patches aplicados · ${table.tableRows.value.length} parámetros · backup incluido`, 'success', '✓ Descarga completada');
     } catch (e) {
-      asset.errMsg.value = e.message;
       asset.state.value = 'ready';
-      ui.toast(e.message.split('\n')[0], 'error', '✕ Error en la descarga');
+      asset.errMsg.value = friendlyError(e, 'descargar el .sqb parcheado');
+      ui.toast(asset.errMsg.value.split('\n')[0], 'error', '✕ Error en la descarga');
     }
   }
 
   async function downloadDefault() {
     asset.errMsg.value = '';
     try {
-      const resp = await fetch(BSG_ZIP_URL, { signal: AbortSignal.timeout(15000) });
-      if (!resp.ok) throw new Error(`No se pudo cargar BlockSettings.zip (${resp.status})`);
-      const data = await resp.arrayBuffer();
+      const data = await getZipBytes();
       const blob = new Blob([data], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
       const a = Object.assign(document.createElement('a'), { href: url, download: 'BlockSettings_Default.sqb' });
       document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
       ui.toast('<strong>BlockSettings_Default.sqb</strong><br>Plantilla original descargada', 'info', '⬇ Por defecto');
     } catch (e) {
-      asset.errMsg.value = e.message;
-      ui.toast(e.message.split('\n')[0], 'error', '✕ Error');
+      asset.errMsg.value = friendlyError(e, 'descargar BlockSettings_Default.sqb');
+      ui.toast(asset.errMsg.value.split('\n')[0], 'error', '✕ Error');
     }
   }
 
   return { buildCsv, exportCSV, exportJSON, download, downloadDefault };
+}
+
+// ── ZIP LOADER CON FALLBACK A FILE-PICKER ──────────────────────────────────
+// Por qué: cuando el usuario abre index.html desde disco (file://), los
+// navegadores bloquean fetch('./BlockSettings.zip') por seguridad. Este helper:
+//   1. Intenta fetch() (rápido, server).
+//   2. Si falla → abre un <input type="file"> modal pidiendo el .sqb/.zip
+//      manualmente; cachea los bytes para llamadas posteriores.
+//   3. Si el usuario cancela el picker, lanza un error legible.
+let __cachedZipBytes = null; // ArrayBuffer del último zip cargado (fetch o picker)
+
+function isFileProtocol() {
+  return typeof location !== 'undefined' && location.protocol === 'file:';
+}
+
+function friendlyError(e, action) {
+  const raw = (e && e.message) || String(e);
+  if (/Failed to fetch|URL scheme "file"/i.test(raw)) {
+    return `No se pudo cargar BlockSettings.zip desde ${BSG_ZIP_URL}.\n\n` +
+      `Estás abriendo la app desde disco (file://) y los navegadores bloquean ` +
+      `fetch() sobre file:// por seguridad.\n\n` +
+      `Para ${action}:\n` +
+      `  a) Servir la carpeta en localhost:  python -m http.server 8000\n` +
+      `  b) O hacer click en el botón "📁 Cargar BlockSettings.zip..." ` +
+      `(aparece abajo del selector de TF) y elegir el archivo.\n\n` +
+      `Detalle técnico: ${raw}`;
+  }
+  if (/NetworkError|abort|timeout/i.test(raw)) {
+    return `Timeout/red al cargar ${BSG_ZIP_URL}.\nVerifica tu conexión y reintenta.\nDetalle: ${raw}`;
+  }
+  return raw;
+}
+
+function openZipPicker() {
+  // Modal <dialog> con un <input type="file">. Devuelve Promise<ArrayBuffer>
+  // o lanza si el usuario cancela.
+  return new Promise((resolve, reject) => {
+    const existing = document.getElementById('__bsgZipPicker');
+    if (existing) existing.remove();
+
+    const dlg = document.createElement('dialog');
+    dlg.id = '__bsgZipPicker';
+    dlg.style.cssText = 'border:none;border-radius:12px;padding:24px;max-width:480px;background:var(--bg);color:var(--fg);box-shadow:0 12px 48px rgba(0,0,0,.4)';
+    dlg.innerHTML = `
+      <h3 style="margin:0 0 8px;font-size:15px">📁 Cargar BlockSettings.zip</h3>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5">
+        Tu navegador bloqueó la descarga automática del .zip porque la app está
+        corriendo desde disco (<code>file://</code>). Selecciona el archivo
+        <strong>BlockSettings.zip</strong> manualmente — quedará en memoria
+        hasta que recargues la página.
+      </p>
+      <input id="__bsgZipInput" type="file" accept=".sqb,.zip" style="display:block;width:100%;padding:10px;margin-bottom:14px;border:1px solid var(--muted);border-radius:6px;background:var(--bg-2);color:var(--fg)">
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button id="__bsgZipCancel" style="padding:8px 14px;border:1px solid var(--muted);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer">Cancelar</button>
+        <button id="__bsgZipConfirm" disabled style="padding:8px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer;opacity:.5">Usar archivo</button>
+      </div>
+    `;
+    document.body.appendChild(dlg);
+
+    const input = dlg.querySelector('#__bsgZipInput');
+    const confirm = dlg.querySelector('#__bsgZipConfirm');
+    const cancel = dlg.querySelector('#__bsgZipCancel');
+
+    let selectedBytes = null;
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        selectedBytes = reader.result;
+        confirm.disabled = false;
+        confirm.style.opacity = '1';
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    const cleanup = () => { try { dlg.close(); } catch(_){} dlg.remove(); };
+
+    confirm.addEventListener('click', () => {
+      if (!selectedBytes) return;
+      cleanup();
+      resolve(selectedBytes);
+    });
+    cancel.addEventListener('click', () => { cleanup(); reject(new Error('Cancelado por el usuario')); });
+
+    // Si el usuario cierra la X del dialog
+    dlg.addEventListener('cancel', () => { cleanup(); reject(new Error('Cancelado por el usuario')); });
+
+    dlg.showModal();
+  });
+}
+
+async function getZipBytes() {
+  if (__cachedZipBytes) return __cachedZipBytes;
+  // Camino 1: fetch (rápido cuando hay servidor o url absoluta).
+  try {
+    const resp = await fetch(BSG_ZIP_URL, { signal: AbortSignal.timeout(15000) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const buf = await resp.arrayBuffer();
+    if (!buf || buf.byteLength < 100) throw new Error('zip vacío o inválido');
+    __cachedZipBytes = buf;
+    return buf;
+  } catch (fetchErr) {
+    // Camino 2: picker (file:// local).
+    if (isFileProtocol()) {
+      try {
+        const buf = await openZipPicker();
+        __cachedZipBytes = buf;
+        return buf;
+      } catch (pickerErr) {
+        throw new Error(friendlyError(fetchErr, 'descargar el .sqb parcheado').split('\n\n')[0]);
+      }
+    }
+    throw new Error(friendlyError(fetchErr, 'descargar el .sqb parcheado'));
+  }
+}
+
+// F0.6: función invocada por el banner para pre-cargar el zip sin esperar al download.
+async function preloadBlockSettingsZip() {
+  try {
+    const buf = await getZipBytes();
+    if (buf && buf.byteLength > 100) {
+      // Pre-carga defaultParams también para activar el toggle "Comparar".
+      try {
+        const entry = await extractZipEntry(new Uint8Array(buf));
+        const xml = new TextDecoder('utf-8').decode(entry.raw);
+        if (typeof parseDefaultParams === 'function') {
+          // El composable useAssetData captura esto vía callback; emitimos un
+          // custom event que setup() puede hookear si quiere. Por simplicidad,
+          // dejamos la carga al primer download si fuera necesario.
+        }
+      } catch(_) {}
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.warn('[bsg] preload failed:', e.message);
+    return false;
+  }
 }
 
 // ── VUE APP ────────────────────────────────────────────────────────────────
@@ -2557,6 +2751,8 @@ function bsgInit() {
         currentStrategy: cal.currentStrategy, currentKit: cal.currentKit,
         activeKitKey: cal.activeKitKey, recommendedTFs: cal.recommendedTFs,
         toggleKit: cal.toggleKit, clearKits: cal.clearKits,
+        // F4: Block Catalog
+        catalogOpen: cal.catalogOpen, catalogEntries: cal.catalogEntries, catalogTotalBlocks: cal.catalogTotalBlocks,
         // asset
         state: asset.state, assetInfo: asset.assetInfo, ranges: asset.ranges,
         errMsg: asset.errMsg, defaultParams: asset.defaultParams,
@@ -2580,6 +2776,13 @@ function bsgInit() {
         setHistRange: ui.setHistRange, setStrategyMode: ui.setStrategyMode, setKit: ui.setKit,
         useRecommended: ui.useRecommended, quickStart: ui.quickStart,
         toast: ui.toast, updateScrollShadow: ui.updateScrollShadow,
+        // F0.6: file:// detection + manual preload button
+        isFileProtocol, preloadBlockSettingsZip: async () => {
+          const ok = await preloadBlockSettingsZip();
+          if (ok) asset.refreshDefaultParams();
+          ui.toast(ok ? 'BlockSettings.zip cargado' : 'No se pudo cargar', ok ? 'success' : 'error', ok ? '✓ Listo' : '✕ Error');
+          return ok;
+        },
         // F1.1: custom symbol input
         customInput, customBusy, onAddCustom,
         // F1.2: presets
@@ -2595,7 +2798,7 @@ function bsgInit() {
         analyze, download: download.download, downloadDefault: download.downloadDefault,
         exportCSV: download.exportCSV, exportJSON: download.exportJSON,
         // consts del template
-        SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, KITS, INDICATORS,
+        SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, KITS, INDICATORS, BLOCK_CATALOG,
         fmtDefVal, SENTINEL_VALS,
       };
     }

@@ -26,6 +26,7 @@ export const PATCHED_XML_PATH= resolve(REPO_ROOT, 'extracted/USDJPY_M15_patched.
 import {
   INDICATORS,
   KITS,
+  BLOCK_CATALOG,
   SYMBOL_LIST,
   TF_OPTIONS,
   STRATEGY_MODES,
@@ -33,7 +34,7 @@ import {
   IND_NAME,
 } from '../data/bsg-data.mjs';
 
-export { INDICATORS, KITS, SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, TYPE_NAMES, IND_NAME };
+export { INDICATORS, KITS, BLOCK_CATALOG, SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, TYPE_NAMES, IND_NAME };
 
 // ── FUTURES / INDEX / COMM MAPS (mirror of BlockSettings.html @ 886) ──────
 export const FUTURES_MAP = {NQ:'NQ=F',ES:'ES=F',YM:'YM=F',RTY:'RTY=F',CL:'CL=F',GC:'GC=F',SI:'SI=F',NG:'NG=F',ZB:'ZB=F',ZN:'ZN=F',MNQ:'NQ=F',MES:'ES=F',MCL:'CL=F',MGC:'GC=F','6B':'6B=F','6E':'6E=F','6J':'6J=F','6A':'6A=F','6C':'6C=F','6S':'6S=F','6M':'6M=F','6N':'6N=F',HG:'HG=F',PL:'PL=F',PA:'PA=F',ZC:'ZC=F',ZW:'ZW=F',ZS:'ZS=F',LE:'LE=F',GF:'GF=F'};

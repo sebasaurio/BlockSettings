@@ -19,21 +19,22 @@ function freshRanges() {
 
 console.log('═══ buildPatchList() ═══');
 
-// ── Canonical regression: 41 patches and 106 block keys, no kit ───────
-// (block count was 118 before Jul 2026; reduced after vwap/avwap params
-// declared blocks explicitly to fix false-positive validation issues)
-t('canonical: 41 patches with no kit (USDJPY M15, day, no vol)', () => {
+// ── Canonical regression: 57 patches and 332 block keys, no kit ─────────
+// Updated 2026-07-09 (F0.6): entradas con bloques non-calibratables (awo,
+// fractals, trueRange, volumeProfile, pivots, fibo, priceAction) fueron
+// removidas de INDICATORS y sus bloques movidos a BLOCK_CATALOG.indicatorFamilyAux.
+t('canonical: 57 patches with no kit (USDJPY M15, day, no vol)', () => {
   const r = freshRanges();
   const patches = buildPatchList(r);
-  assert.equal(patches.length, 41, `expected 41 patches, got ${patches.length}`);
+  assert.equal(patches.length, 57, `expected 57 patches, got ${patches.length}`);
 });
 
-t('canonical: 106 unique block keys with no kit', () => {
+t('canonical: 332 unique block keys with no kit', () => {
   const r = freshRanges();
   const patches = buildPatchList(r);
   const keys = new Set();
   for (const p of patches) for (const b of p.blocks) keys.add(b);
-  assert.equal(keys.size, 106, `expected 106 unique block keys, got ${keys.size}`);
+  assert.equal(keys.size, 332, `expected 332 unique block keys, got ${keys.size}`);
 });
 
 // ── Each patch has the right shape ──────────────────────────────────────
@@ -117,7 +118,7 @@ t('kit=volatility: WaveTrend, QQE present', () => {
 
 t('null kitKey == no filter', () => {
   const r = freshRanges();
-  assert.equal(buildPatchList(r, null).length, 41);
+  assert.equal(buildPatchList(r, null).length, 57);
 });
 
 t('unknown kitKey produces empty patch list', () => {
