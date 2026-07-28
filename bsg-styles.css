@@ -414,7 +414,7 @@ table.bsg-ranges tr:hover td{background:var(--surface2)}
 
 /* ── WHAT WAS CALIBRATED ───────────────────────────── */
 .bsg-what-block{background:var(--surface2);border:1px solid var(--border);
-  border-left:3px solid var(--primary);border-radius:var(--rsm);
+  border-radius:var(--rsm);
   padding:12px 16px;margin-bottom:16px;font-size:12px;line-height:1.6;
   color:var(--label)}
 .bsg-what-block strong{color:var(--text)}
@@ -451,6 +451,17 @@ table.bsg-ranges tr.group-start td{border-top:2px solid var(--border)}
   font-size:18px;line-height:1;padding:0;margin-left:auto;flex-shrink:0;
   font-weight:700;opacity:.6;transition:opacity .15s}
 .bsg-err-close:hover{opacity:1}
+
+/* ── INDICATOR CHIPS (panel por kit) ───────────────── */
+.bsg-ind-chip{font-size:10px;padding:2px 7px;background:var(--primary-light);color:var(--primary);
+  border:1px solid var(--primary);border-radius:4px;font-weight:600;white-space:nowrap}
+[data-theme="dark"] .bsg-ind-chip{background:var(--surface2);color:var(--primary);border-color:var(--border)}
+.bsg-ind-scroll{max-height:160px;overflow-y:auto}
+
+/* ── THIN SCROLLBAR (reutilizable) ─────────────────── */
+.bsg-thin-scroll::-webkit-scrollbar{width:4px}
+.bsg-thin-scroll::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+.bsg-thin-scroll{scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 
 /* ── TOOLTIP WRAP (for blocks count) ───────────────── */
 .bsg-count-badge{cursor:help}

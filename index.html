@@ -181,6 +181,32 @@
       </div>
     </div>
 
+    <!-- Panel informativo: indicadores agrupados por kit -->
+    <div class="bsg-card" style="margin-top:0">
+      <div class="bsg-card-title" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between"
+        @click="indicatorsPanelOpen = !indicatorsPanelOpen"
+        :aria-expanded="indicatorsPanelOpen"
+        role="button" tabindex="0"
+        @keydown.enter="indicatorsPanelOpen = !indicatorsPanelOpen"
+        @keydown.space.prevent="indicatorsPanelOpen = !indicatorsPanelOpen">
+        <span>📊 ¿Qué indicador va en cada kit?</span>
+        <span style="font-size:14px;color:var(--muted)" aria-hidden="true">{{ indicatorsPanelOpen ? '▾' : '▸' }}</span>
+      </div>
+      <div v-if="indicatorsPanelOpen" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+        <details v-for="kit in indicatorsByKit" :key="kit.key" class="bsg-cat-details">
+          <summary style="cursor:pointer;font-size:12px;padding:4px 0;list-style:none;display:flex;align-items:center;gap:6px">
+            <span aria-hidden="true">{{ kit.icon }}</span>
+            <strong>{{ kit.label }}</strong>
+            <span style="font-size:10px;color:var(--muted);font-weight:400">({{ kit.indicators.length }})</span>
+          </summary>
+          <div style="padding:4px 0 4px 22px;display:flex;flex-wrap:wrap;gap:4px" class="bsg-thin-scroll bsg-ind-scroll">
+            <span v-for="ind in kit.indicators" :key="ind.key"
+              class="bsg-ind-chip">{{ ind.label }}</span>
+          </div>
+        </details>
+      </div>
+    </div>
+
     <!-- F4: Blocks at a Glance — bloqueos no calibrables del SQB -->
     <div class="bsg-card" style="margin-top:8px">
       <div class="bsg-card-title" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between"
@@ -200,7 +226,7 @@
             <span style="font-size:10px;color:var(--muted);font-weight:400">({{ cat.blocks.length }})</span>
             <span style="margin-left:auto;font-size:10px;color:var(--muted);font-weight:400">{{ cat.desc }}</span>
           </summary>
-          <div style="padding:4px 0 4px 22px;display:flex;flex-wrap:wrap;gap:3px;max-height:120px;overflow-y:auto">
+          <div class="bsg-thin-scroll" style="padding:4px 0 4px 22px;display:flex;flex-wrap:wrap;gap:3px;max-height:120px;overflow-y:auto">
             <code v-for="b in cat.blocks" :key="b" :title="b"
               style="font-size:10px;padding:1px 5px;background:var(--bg-2);border-radius:3px;color:var(--fg)">{{ b }}</code>
           </div>
@@ -537,7 +563,7 @@
           <div v-else-if="!preview.diffSnippet.value.length" style="font-size:11px;color:var(--muted);text-align:center;padding:14px;font-style:italic">
             Pulsa <strong>🔄 Refrescar</strong> para generar la vista previa del XML.
           </div>
-          <div v-else style="font-family:monospace;font-size:10px;line-height:1.5;max-height:340px;overflow-y:auto;background:var(--surface2);padding:10px;border-radius:6px;border:1px solid var(--border)">
+          <div v-else class="bsg-thin-scroll" style="font-family:monospace;font-size:10px;line-height:1.5;max-height:340px;overflow-y:auto;background:var(--surface2);padding:10px;border-radius:6px;border:1px solid var(--border)">
             <div v-for="(line, i) in preview.diffSnippet.value" :key="i"
               :class="['bsg-diff-line', 'bsg-diff-' + line.type]">
               <span class="bsg-diff-marker">
@@ -566,7 +592,7 @@
         <button class="bsg-clear-filters" @click="confirmClearHistory"
           title="Borrar todo el historial" aria-label="Borrar historial">🗑 Limpiar</button>
       </div>
-      <ul class="bsg-history-list">
+      <ul class="bsg-history-list bsg-thin-scroll">
         <li v-for="entry in calibrationHistory" :key="entry.id" class="bsg-history-item">
           <button class="bsg-history-btn" @click="restoreCalibration(entry)"
             :title="'Click para restaurar: ' + entry.sym + ' ' + entry.tf + ' ' + entry.mode">
@@ -605,7 +631,7 @@
           </label>
         </div>
       </div>
-      <ul v-if="presetsList.length" class="bsg-history-list">
+      <ul v-if="presetsList.length" class="bsg-history-list bsg-thin-scroll">
         <li v-for="p in presetsList" :key="p.id" class="bsg-history-item">
           <button class="bsg-history-btn" @click="onRestorePreset(p.id)"
             :title="'Restaurar preset: ' + p.name">
@@ -1479,6 +1505,20 @@ function useCalibration(cfg) {
   // Compat: activeKitStr devuelve string CSV para keys que esperan string
   const activeKitStr     = computed(() => activeKit.value.join(',') || '');
 
+  // Panel informativo: indicadores agrupados por kit
+  const indicatorsPanelOpen = ref(false);
+  const indicatorsByKit = computed(() => {
+    const kitKeys = Object.keys(KITS);
+    return kitKeys.map(kk => {
+      const kit = KITS[kk];
+      const indicators = (kit.indicatorKeys || []).map(ik => ({
+        key: ik,
+        label: INDICATORS[ik]?.label || ik,
+      }));
+      return { ...kit, indicators };
+    });
+  });
+
   // F4: Block Catalog (no calibrables)
   const catalogOpen       = ref(false);
   const catalogEntries    = computed(() => Object.entries(BLOCK_CATALOG || {})
@@ -1548,6 +1588,8 @@ function useCalibration(cfg) {
     strategyMode, activeKit,
     strategyModeList, kitList, currentStrategy, currentKit,
     activeKitKey, activeKitStr,
+    // Panel indicadores por kit
+    indicatorsPanelOpen, indicatorsByKit,
     // F4: Block Catalog
     catalogOpen, catalogEntries, catalogTotalBlocks,
     recommendedTFs,
@@ -2751,6 +2793,8 @@ function bsgInit() {
         currentStrategy: cal.currentStrategy, currentKit: cal.currentKit,
         activeKitKey: cal.activeKitKey, recommendedTFs: cal.recommendedTFs,
         toggleKit: cal.toggleKit, clearKits: cal.clearKits,
+        // Panel indicadores por kit
+        indicatorsPanelOpen: cal.indicatorsPanelOpen, indicatorsByKit: cal.indicatorsByKit,
         // F4: Block Catalog
         catalogOpen: cal.catalogOpen, catalogEntries: cal.catalogEntries, catalogTotalBlocks: cal.catalogTotalBlocks,
         // asset
