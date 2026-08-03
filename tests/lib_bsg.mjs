@@ -281,6 +281,101 @@ export function applyConstrainers(r) {
   walk(r);
 }
 
+// ── SL/TP reference ranges (Stop Loss / Take Profit) ──────────────────────
+// Mirror de data/bsg-core.mjs. Ver la sección homónima allí para la doc.
+export const REF_PRICE = { forex_major: 1.1, forex_minor: 100, index: 20000, crypto: 60000, commodity: 2500, stock: 200 };
+
+export function pipSizeFor(sym, assetType) {
+  const s = String(sym || '').toUpperCase();
+  if (assetType === 'forex_major' || assetType === 'forex_minor') return /JPY$/.test(s) ? 0.01 : 0.0001;
+  if (assetType === 'commodity') return 0.01;
+  return 1; // index, crypto, stock → puntos
+}
+
+export const SLTP_PROFILES = [
+  { key: 'ultra_tight',  label: 'Ultra-tight (Scalping)', icon: '⚡', desc: 'Scalping M1-M5: stops mínimos y salidas rápidas.', sl: { mult: [0.4, 0.8],  period: [5, 10] },  tp: { mult: [1.0, 2.0], period: [5, 10] } },
+  { key: 'aggressive',   label: 'Extremo / Agresivo',     icon: '🔥', desc: 'Stops ajustados con TP alto: R:R elevada, más stop-outs.', sl: { mult: [0.7, 1.2], period: [7, 14] }, tp: { mult: [1.5, 3.0], period: [7, 14] } },
+  { key: 'tight',        label: 'Bajo (Tight)',           icon: '🔧', desc: 'Rango estrecho, para day trading rápido.', sl: { mult: [1.0, 1.5], period: [10, 14] }, tp: { mult: [2.0, 4.0], period: [10, 14] } },
+  { key: 'medium',       label: 'Medio',                  icon: '➗', desc: 'Equilibrado, ideal para day/swing.', sl: { mult: [1.2, 2.0], period: [14, 20] }, tp: { mult: [2.5, 5.0], period: [14, 20] } },
+  { key: 'recommended',  label: 'Recomendado',            icon: '⭐', desc: 'Alineado al default SQX: ATR 14-21, R:R ≈ 2.3.', sl: { mult: [1.5, 2.5], period: [14, 21] }, tp: { mult: [3.0, 6.0], period: [14, 21] } },
+  { key: 'high',         label: 'Alto',                   icon: '📈', desc: 'Stops amplios para swing/position.', sl: { mult: [2.0, 3.5], period: [14, 28] }, tp: { mult: [4.0, 8.0], period: [14, 28] } },
+  { key: 'conservative', label: 'Conservador',            icon: '🛡', desc: 'Máxima cobertura: menos stop-outs, más pérdida por trade.', sl: { mult: [2.5, 4.0], period: [14, 35] }, tp: { mult: [5.0, 10.0], period: [14, 35] } },
+  { key: 'ultra_wide',   label: 'Ultra-amplio',           icon: '🐢', desc: 'Rango máximo SQX (ATR hasta 5×, periodo hasta 50).', sl: { mult: [3.0, 5.0], period: [14, 50] }, tp: { mult: [6.0, 12.0], period: [14, 50] } },
+];
+
+export const SLTP_SQX_DEFAULTS = {
+  fixedPips: { min: 5, max: 500, step: 5 },
+  atrMult:   { min: 1, max: 5, step: 0.1 },
+  atrPeriod: { min: 14, max: 50, step: 5 },
+  blocks: ['Stop/Limit Price Ranges.FixedPips', 'StopLoss.StopLoss', 'ProfitTarget.ProfitTarget'],
+};
+
+function sltpNiceStep(v) {
+  if (v <= 1) return 0.25;
+  if (v <= 5) return 0.5;
+  if (v <= 20) return 1;
+  if (v <= 100) return 5;
+  if (v <= 500) return 10;
+  if (v <= 2000) return 25;
+  return 50;
+}
+function sltpRound(v, step) { return Math.max(0, Math.round(v / step) * step); }
+function sltpRoundPct(v) { return parseFloat(Math.max(0.01, Math.round(v * 100) / 100).toFixed(2)); }
+
+export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult = 1.0, opts = {}) {
+  const sym      = opts.sym || '';
+  const price    = opts.lastPrice > 0 ? opts.lastPrice : REF_PRICE[assetType] || 100;
+  const useRefPrice = !(opts.lastPrice > 0);
+  const pip      = pipSizeFor(sym, assetType);
+  const unit     = (assetType === 'forex_major' || assetType === 'forex_minor') ? 'pips' : 'points';
+  const sigma    = dailyVol > 0 ? dailyVol : BASE_VOL[assetType] || 0.01;
+  const atrPct   = sigma * Math.sqrt(Math.max(1, tfMins) / 1440) * 1.6;
+  const atrPrice = atrPct * price;
+  const atrPips  = atrPrice / pip;
+  const effMult  = tfMult(tfMins) * strategyMult;
+  const pipsStep = sltpNiceStep(atrPips);
+
+  const build = (mult) => {
+    const fixed = {
+      min: sltpRound(atrPips * mult[0], pipsStep),
+      max: sltpRound(atrPips * mult[1], pipsStep),
+      step: pipsStep,
+    };
+    if (fixed.max <= fixed.min) fixed.max = fixed.min + fixed.step;
+    const pct = {
+      min: sltpRoundPct(atrPct * mult[0] * 100),
+      max: sltpRoundPct(atrPct * mult[1] * 100),
+      step: 0.01,
+    };
+    if (pct.max <= pct.min) pct.max = sltpRoundPct(pct.min + 0.01);
+    return { fixed, pct, mult: { min: mult[0], max: mult[1], step: 0.1 } };
+  };
+
+  const profiles = {};
+  for (const p of SLTP_PROFILES) {
+    const sl = build(p.sl.mult);
+    const tp = build(p.tp.mult);
+    const rr = ((tp.mult.min + tp.mult.max) / 2) / ((sl.mult.min + sl.mult.max) / 2);
+    profiles[p.key] = {
+      key: p.key, label: p.label, icon: p.icon, desc: p.desc,
+      rr: parseFloat(rr.toFixed(2)),
+      sl: { ...sl, period: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
+      tp: { ...tp, period: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
+    };
+  }
+
+  return {
+    _meta: {
+      sym, assetType, tfMins, strategyMult, effMult,
+      sigma: parseFloat(sigma.toFixed(6)),
+      price, useRefPrice, pip, unit,
+      atrPct: parseFloat(atrPct.toFixed(6)),
+      atrPips: parseFloat(atrPips.toFixed(4)),
+    },
+    profiles,
+  };
+}
+
 // ── XML patcher (regex form, used in tests since DOMParser is browser-only)
 export function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); }
 

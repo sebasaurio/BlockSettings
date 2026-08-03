@@ -20,6 +20,9 @@ const core = await import(pathToFileURL(resolve(REPO_ROOT, 'data/bsg-core.mjs'))
 for (const k of ['INDICATORS', 'KITS', 'SYMBOL_LIST', 'TF_OPTIONS', 'STRATEGY_MODES', 'TYPE_NAMES', 'IND_NAME']) {
   assert.strictEqual(core[k], lib[k], `constant ${k} differs`);
 }
+for (const k of ['SLTP_PROFILES', 'REF_PRICE', 'SLTP_SQX_DEFAULTS']) {
+  assert.deepStrictEqual(core[k], lib[k], `SL/TP constant ${k} differs`);
+}
 
 // ── 2. computeRanges parity over a matrix of inputs ──────────────────────
 const ASSETS = ['forex_major', 'forex_minor', 'index', 'crypto', 'commodity', 'stock'];
@@ -62,6 +65,34 @@ for (const k of kits) {
 }
 console.log('  ✓ buildPatchList parity (all kits)');
 
+// ── 4b. computeSltpRanges parity (SL/TP reference ranges) ────────────────
+const SLTP_SYMS = [
+  { sym: 'EURUSD', asset: 'forex_major' },
+  { sym: 'USDJPY', asset: 'forex_major' },
+  { sym: 'EURJPY', asset: 'forex_minor' },
+  { sym: 'BTCUSD', asset: 'crypto' },
+  { sym: 'NQ',     asset: 'index' },
+  { sym: 'XAUUSD', asset: 'commodity' },
+  { sym: 'AAPL',   asset: 'stock' },
+];
+let sltpN = 0;
+for (const { sym, asset } of SLTP_SYMS) {
+  for (const tf of [1, 15, 240, 1440]) {
+    for (const mult of [0.5, 1.0, 1.8, 3.0]) {
+      for (const vol of [0, 0.005, 0.04]) {
+        for (const withPrice of [false, true]) {
+          const opts = { sym, lastPrice: withPrice ? 12345 : 0 };
+          const a = lib.computeSltpRanges(tf, asset, vol, mult, opts);
+          const b = core.computeSltpRanges(tf, asset, vol, mult, opts);
+          assert.deepStrictEqual(b, a, `computeSltpRanges diverged: ${sym} tf=${tf} mult=${mult} vol=${vol} price=${withPrice}`);
+          sltpN++;
+        }
+      }
+    }
+  }
+}
+console.log(`  ✓ computeSltpRanges parity across ${sltpN} inputs`);
+
 // ── 5. applyPatchesToXml parity against a real fixture ───────────────────
 const xmlPath = resolve(REPO_ROOT, 'extracted/config.xml');
 const xml = readFileSync(xmlPath, 'utf-8');
@@ -95,4 +126,4 @@ assert.ok(sqbText.includes('config.original.xml'),
   'expected config.original.xml backup entry in built .sqb');
 console.log('  ✓ buildSqb includes config.original.xml backup entry');
 
-console.log(`\n${n + 6} parity assertions passed.`);
+console.log(`\n${n + sltpN + 6} parity assertions passed.`);

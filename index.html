@@ -531,6 +531,119 @@
         </div>
       </div>
 
+      <!-- 🎯 Panel de referencia SL/TP (F4.1: no parchea el .sqb) -->
+      <div class="bsg-card">
+        <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <span>
+            🎯 Stop Loss / Take Profit
+            <span style="font-size:10px;color:var(--muted);font-weight:400;margin-left:6px">
+              · panel de referencia · no modifica el .sqb
+            </span>
+          </span>
+          <span v-if="currentSltp" class="bsg-rr-badge"
+            :title="'Riesgo:Recompensa = TP medio ÷ SL medio del perfil ' + currentSltp.label">
+            R:R ≈ {{ currentSltp.rr }}
+          </span>
+        </div>
+
+        <div v-if="sltpMeta" class="bsg-sltp-meta">
+          <span>σ diaria: <strong>{{ fmtPct(sltpMeta.sigma) }}</strong></span>
+          <span>Precio ref: <strong>{{ fmtNum(sltpMeta.price) }}</strong>
+            <span v-if="sltpMeta.useRefPrice" class="bsg-ref-warn"
+              title="Yahoo no reportó precio (offline o cache vieja). Se usó un precio de referencia por tipo de activo.">⚠ ref</span>
+          </span>
+          <span>1 ATR ≈ <strong>{{ fmtNum(sltpMeta.atrPips) }} {{ sltpMeta.unit }}</strong>
+            <span class="bsg-muted-sub">({{ fmtPct(sltpMeta.atrPct) }} del precio)</span>
+          </span>
+          <span>Eff mult: <strong>{{ fmtNum(sltpMeta.effMult) }}×</strong></span>
+        </div>
+
+        <div class="bsg-sltp-profiles">
+          <button v-for="p in SLTP_PROFILES" :key="p.key"
+            class="bsg-toggle-btn bsg-profile-chip" :class="{active: sltpProfile === p.key}"
+            @click="sltpProfile = p.key" :title="p.desc" :aria-label="p.label">
+            <span aria-hidden="true">{{ p.icon }}</span> {{ p.label }}
+          </button>
+        </div>
+
+        <div v-if="currentSltp" class="bsg-sltp-tables">
+          <table class="bsg-ranges bsg-sltp-table">
+            <thead>
+              <tr><th colspan="4" class="bsg-sltp-group">🛑 Stop Loss <span class="bsg-muted-sub">· {{ currentSltp.label }}</span></th></tr>
+              <tr><th>Método</th><th>Min</th><th>Max</th><th>Step</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="bsg-param-name">Fixed {{ sltpUnit }}</td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.fixed.min }}</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.fixed.max }}</span></td>
+                <td class="bsg-step-val">{{ currentSltp.sl.fixed.step }}</td>
+              </tr>
+              <tr>
+                <td class="bsg-param-name">Percent (% precio)</td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.pct.min }}%</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.pct.max }}%</span></td>
+                <td class="bsg-step-val">{{ currentSltp.sl.pct.step }}</td>
+              </tr>
+              <tr>
+                <td class="bsg-param-name">ATR múltiplo</td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.mult.min }}×</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.mult.max }}×</span></td>
+                <td class="bsg-step-val">{{ currentSltp.sl.mult.step }}</td>
+              </tr>
+              <tr>
+                <td class="bsg-param-name">ATR periodo (barras)</td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.period.min }}</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.sl.period.max }}</span></td>
+                <td class="bsg-step-val">{{ currentSltp.sl.period.step }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <table class="bsg-ranges bsg-sltp-table">
+            <thead>
+              <tr><th colspan="4" class="bsg-sltp-group">✅ Take Profit <span class="bsg-muted-sub">· {{ currentSltp.label }}</span></th></tr>
+              <tr><th>Método</th><th>Min</th><th>Max</th><th>Step</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="bsg-param-name">Fixed {{ sltpUnit }}</td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.fixed.min }}</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.fixed.max }}</span></td>
+                <td class="bsg-step-val">{{ currentSltp.tp.fixed.step }}</td>
+              </tr>
+              <tr>
+                <td class="bsg-param-name">Percent (% precio)</td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.pct.min }}%</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.pct.max }}%</span></td>
+                <td class="bsg-step-val">{{ currentSltp.tp.pct.step }}</td>
+              </tr>
+              <tr>
+                <td class="bsg-param-name">ATR múltiplo</td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.mult.min }}×</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.mult.max }}×</span></td>
+                <td class="bsg-step-val">{{ currentSltp.tp.mult.step }}</td>
+              </tr>
+              <tr>
+                <td class="bsg-param-name">ATR periodo (barras)</td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.period.min }}</span></td>
+                <td><span class="bsg-range-val">{{ currentSltp.tp.period.max }}</span></td>
+                <td class="bsg-step-val">{{ currentSltp.tp.period.step }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bsg-sltp-foot">
+          <strong style="color:var(--label)">Rangos actuales de la plantilla SQX (config.xml):</strong>
+          FixedPips {{ SLTP_SQX_DEFAULTS.fixedPips.min }}–{{ SLTP_SQX_DEFAULTS.fixedPips.max }} ·
+          ATR múltiplo {{ SLTP_SQX_DEFAULTS.atrMult.min }}–{{ SLTP_SQX_DEFAULTS.atrMult.max }}× ·
+          ATR periodo {{ SLTP_SQX_DEFAULTS.atrPeriod.min }}–{{ SLTP_SQX_DEFAULTS.atrPeriod.max }}.
+          Los pips/porcentajes de este panel se derivan de la volatilidad real del símbolo
+          (1 ATR ≈ {{ sltpMeta ? fmtNum(sltpMeta.atrPips) : '—' }} {{ sltpMeta ? sltpMeta.unit : '' }}).
+          El perfil ⭐ Recomendado usa ATR 14–21 con R:R ≈ 2.3. Este panel es solo de referencia: no modifica el .sqb descargado.
+        </div>
+      </div>
+
       <!-- F1.3: Vista previa del XML que SQX va a recibir -->
       <div class="bsg-card bsg-preview-card">
         <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer"
@@ -812,13 +925,13 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
       }
       const assetType=knownType||classifySym(rawSym,res.meta.quoteType);
       const volRegime = computeVolRegime(closes);
-      const result = {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime,cached:false};
+      const result = {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,lastPrice:closes.length?closes[closes.length-1]:0,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime,cached:false};
       setYahooCache(ys, interval, range, result);
       return result;
     } catch(_){continue;}
   }
   const assetType=knownType||classifySym(rawSym,'');
-  return {found:false,yahooSym:ys,interval,range,annualVol:0,dailyVol:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null,cached:false};
+  return {found:false,yahooSym:ys,interval,range,annualVol:0,dailyVol:0,lastPrice:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null,cached:false};
 }
 
 function classifySym(raw,quoteType) {
@@ -955,6 +1068,70 @@ function applyConstrainers(r) {
     }
   };
   walk(r);
+}
+
+// ── SL/TP REFERENCE RANGES (Stop Loss / Take Profit) ──────────────────────
+// Mirror inline de data/bsg-core.mjs (sección homónima). Mantener idéntico.
+const REF_PRICE = {forex_major:1.1,forex_minor:100,index:20000,crypto:60000,commodity:2500,stock:200};
+
+function pipSizeFor(sym, assetType) {
+  const s=String(sym||'').toUpperCase();
+  if(assetType==='forex_major'||assetType==='forex_minor') return /JPY$/.test(s)?0.01:0.0001;
+  if(assetType==='commodity') return 0.01;
+  return 1; // index, crypto, stock → puntos
+}
+
+const SLTP_PROFILES = [
+  {key:'ultra_tight',  label:'Ultra-tight (Scalping)', icon:'⚡', desc:'Scalping M1-M5: stops mínimos y salidas rápidas.', sl:{mult:[0.4,0.8], period:[5,10]},  tp:{mult:[1.0,2.0], period:[5,10]}},
+  {key:'aggressive',   label:'Extremo / Agresivo',     icon:'🔥', desc:'Stops ajustados con TP alto: R:R elevada, más stop-outs.', sl:{mult:[0.7,1.2], period:[7,14]}, tp:{mult:[1.5,3.0], period:[7,14]}},
+  {key:'tight',        label:'Bajo (Tight)',           icon:'🔧', desc:'Rango estrecho, para day trading rápido.', sl:{mult:[1.0,1.5], period:[10,14]}, tp:{mult:[2.0,4.0], period:[10,14]}},
+  {key:'medium',       label:'Medio',                  icon:'➗', desc:'Equilibrado, ideal para day/swing.', sl:{mult:[1.2,2.0], period:[14,20]}, tp:{mult:[2.5,5.0], period:[14,20]}},
+  {key:'recommended',  label:'Recomendado',            icon:'⭐', desc:'Alineado al default SQX: ATR 14-21, R:R ≈ 2.3.', sl:{mult:[1.5,2.5], period:[14,21]}, tp:{mult:[3.0,6.0], period:[14,21]}},
+  {key:'high',         label:'Alto',                   icon:'📈', desc:'Stops amplios para swing/position.', sl:{mult:[2.0,3.5], period:[14,28]}, tp:{mult:[4.0,8.0], period:[14,28]}},
+  {key:'conservative', label:'Conservador',            icon:'🛡', desc:'Máxima cobertura: menos stop-outs, más pérdida por trade.', sl:{mult:[2.5,4.0], period:[14,35]}, tp:{mult:[5.0,10.0], period:[14,35]}},
+  {key:'ultra_wide',   label:'Ultra-amplio',           icon:'🐢', desc:'Rango máximo SQX (ATR hasta 5×, periodo hasta 50).', sl:{mult:[3.0,5.0], period:[14,50]}, tp:{mult:[6.0,12.0], period:[14,50]}},
+];
+
+const SLTP_SQX_DEFAULTS = {
+  fixedPips:{min:5,max:500,step:5}, atrMult:{min:1,max:5,step:0.1},
+  atrPeriod:{min:14,max:50,step:5},
+  blocks:['Stop/Limit Price Ranges.FixedPips','StopLoss.StopLoss','ProfitTarget.ProfitTarget'],
+};
+
+function sltpNiceStep(v){if(v<=1)return .25;if(v<=5)return .5;if(v<=20)return 1;if(v<=100)return 5;if(v<=500)return 10;if(v<=2000)return 25;return 50;}
+function sltpRound(v,step){return Math.max(0,Math.round(v/step)*step);}
+function sltpRoundPct(v){return parseFloat(Math.max(0.01,Math.round(v*100)/100).toFixed(2));}
+
+function computeSltpRanges(tfMins, assetType, dailyVol, strategyMult=1.0, opts={}) {
+  const sym=opts.sym||'';
+  const price=opts.lastPrice>0?opts.lastPrice:(REF_PRICE[assetType]||100);
+  const useRefPrice=!(opts.lastPrice>0);
+  const pip=pipSizeFor(sym,assetType);
+  const unit=(assetType==='forex_major'||assetType==='forex_minor')?'pips':'points';
+  const sigma=dailyVol>0?dailyVol:(BASE_VOL[assetType]||.01);
+  const atrPct=sigma*Math.sqrt(Math.max(1,tfMins)/1440)*1.6;
+  const atrPrice=atrPct*price;
+  const atrPips=atrPrice/pip;
+  const effMult=tfMult(tfMins)*strategyMult;
+  const pipsStep=sltpNiceStep(atrPips);
+  const build=(mult)=>{
+    const fixed={min:sltpRound(atrPips*mult[0],pipsStep),max:sltpRound(atrPips*mult[1],pipsStep),step:pipsStep};
+    if(fixed.max<=fixed.min)fixed.max=fixed.min+fixed.step;
+    const pct={min:sltpRoundPct(atrPct*mult[0]*100),max:sltpRoundPct(atrPct*mult[1]*100),step:.01};
+    if(pct.max<=pct.min)pct.max=sltpRoundPct(pct.min+.01);
+    return {fixed,pct,mult:{min:mult[0],max:mult[1],step:.1}};
+  };
+  const profiles={};
+  for(const p of SLTP_PROFILES){
+    const sl=build(p.sl.mult);const tp=build(p.tp.mult);
+    const rr=((tp.mult.min+tp.mult.max)/2)/((sl.mult.min+sl.mult.max)/2);
+    profiles[p.key]={key:p.key,label:p.label,icon:p.icon,desc:p.desc,rr:parseFloat(rr.toFixed(2)),
+      sl:{...sl,period:{min:p.sl.period[0],max:p.sl.period[1],step:1}},
+      tp:{...tp,period:{min:p.tp.period[0],max:p.tp.period[1],step:1}}};
+  }
+  return {_meta:{sym,assetType,tfMins,strategyMult,effMult,sigma:parseFloat(sigma.toFixed(6)),
+    price,useRefPrice,pip,unit,atrPct:parseFloat(atrPct.toFixed(6)),atrPips:parseFloat(atrPips.toFixed(4))},
+    profiles};
 }
 
 // ── PATCH LIST ─────────────────────────────────────────────────────────────
@@ -2583,6 +2760,34 @@ function bsgInit() {
       const presets  = usePresets(cfg, cal, asset, table);   // F1.2
       const preview  = usePreview(asset, overrides);          // F1.3+F1.4
 
+      // ── Panel de referencia SL/TP (F4.1: no parchea el .sqb) ──────────
+      const sltpProfile = Vue.ref('recommended');
+      const sltpData = Vue.computed(() => {
+        if (asset.state.value !== 'ready' || !asset.ranges.value || !asset.ranges.value._effMult) return null;
+        const info = asset.assetInfo.value || {};
+        return computeSltpRanges(
+          cfg.tfMins.value,
+          info.assetType || 'forex_major',
+          info.dailyVol || 0,
+          cal.currentStrategy.value.mult,
+          { sym: cfg.selectedSym.value?.sym, lastPrice: info.lastPrice }
+        );
+      });
+      const sltpMeta = Vue.computed(() => (sltpData.value ? sltpData.value._meta : null));
+      const currentSltp = Vue.computed(() => {
+        const d = sltpData.value;
+        return d ? d.profiles[sltpProfile.value] || null : null;
+      });
+      const fmtPct = (v) => (parseFloat(v) * 100).toFixed(2) + '%';
+      const fmtNum = (v) => {
+        const n = parseFloat(v);
+        if (isNaN(n)) return '—';
+        if (n === 0) return '0';
+        if (Math.abs(n) >= 100) return n.toFixed(0);
+        if (Math.abs(n) >= 1) return (Math.round(n * 10) / 10).toString();
+        return n.toFixed(3).replace(/\.?0+$/, '');
+      };
+
       // onAnalyzeSuccess se inyecta como side-effect de asset.analyze().
       // Asi useAssetData no depende de useHistory (rompe ciclo).
       const onAnalyzeSuccess = (info) => {
@@ -2838,6 +3043,9 @@ function bsgInit() {
         // F1.4: overrides
         editMode, overrideCount, isRowOverridden,
         onOverrideChange, onResetRowOverride, onResetAllOverrides,
+        // F4.1: panel SL/TP
+        sltpProfile, sltpData, sltpMeta, currentSltp, fmtPct, fmtNum,
+        SLTP_PROFILES, SLTP_SQX_DEFAULTS,
         // download
         analyze, download: download.download, downloadDefault: download.downloadDefault,
         exportCSV: download.exportCSV, exportJSON: download.exportJSON,

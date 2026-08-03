@@ -467,3 +467,22 @@ table.bsg-ranges tr.group-start td{border-top:2px solid var(--border)}
 .bsg-count-badge{cursor:help}
 [data-theme="dark"] .bsg-regime-low{background:#1e3a8a;color:#bfdbfe;border-color:#1e40af}
 [data-theme="dark"] .bsg-regime-high{background:#7c2d12;color:#fed7aa;border-color:#9a3412}
+
+/* ── SL/TP REFERENCE PANEL (F4.1) ─────────────────────────────────────── */
+.bsg-sltp-meta{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;
+  font-size:11px;color:var(--muted);padding:2px 20px 10px}
+.bsg-sltp-meta strong{color:var(--text);font-family:monospace;font-weight:600}
+.bsg-muted-sub{color:var(--muted);font-weight:400;font-size:10px}
+.bsg-ref-warn{font-size:9px;background:#fef3c7;color:#92400e;border:1px solid #fbbf24;
+  border-radius:4px;padding:0 5px;cursor:help}
+[data-theme="dark"] .bsg-ref-warn{background:#422006;color:#fde68a;border-color:#92400e}
+.bsg-sltp-profiles{display:flex;flex-wrap:wrap;gap:6px;padding:0 20px 12px}
+.bsg-profile-chip{white-space:nowrap}
+.bsg-rr-badge{background:var(--primary-light);color:var(--primary);border:1px solid var(--primary);
+  border-radius:14px;padding:2px 10px;font-size:10px;font-weight:700;cursor:help}
+.bsg-sltp-tables{display:flex;gap:14px;flex-wrap:wrap;padding:0 20px 10px}
+.bsg-sltp-table{flex:1 1 340px;min-width:300px;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.bsg-sltp-table th.bsg-sltp-group{background:var(--surface2);border-bottom:1px solid var(--border);
+  font-size:11px;font-weight:800;text-transform:none;letter-spacing:0;color:var(--text)}
+.bsg-sltp-foot{padding:0 20px 12px;font-size:10px;color:var(--muted);line-height:1.6}
+.bsg-sltp-foot strong{font-weight:700}
