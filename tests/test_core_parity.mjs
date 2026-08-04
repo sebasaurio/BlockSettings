@@ -20,8 +20,12 @@ const core = await import(pathToFileURL(resolve(REPO_ROOT, 'data/bsg-core.mjs'))
 for (const k of ['INDICATORS', 'KITS', 'SYMBOL_LIST', 'TF_OPTIONS', 'STRATEGY_MODES', 'TYPE_NAMES', 'IND_NAME']) {
   assert.strictEqual(core[k], lib[k], `constant ${k} differs`);
 }
-for (const k of ['SLTP_PROFILES', 'REF_PRICE', 'SLTP_SQX_DEFAULTS']) {
+for (const k of ['SLTP_PROFILES', 'REF_PRICE', 'SLTP_SQX_DEFAULTS', 'SLTP_PROFILE_ORDER']) {
   assert.deepStrictEqual(core[k], lib[k], `SL/TP constant ${k} differs`);
+}
+for (const f of ['computeWilderAtr', 'resampleBars', 'sltpIntervalFor', 'recommendSltpProfile']) {
+  assert.strictEqual(typeof core[f], 'function', `core.${f} missing`);
+  assert.strictEqual(typeof lib[f], 'function', `lib.${f} missing`);
 }
 
 // ── 2. computeRanges parity over a matrix of inputs ──────────────────────
@@ -86,12 +90,37 @@ for (const { sym, asset } of SLTP_SYMS) {
           const b = core.computeSltpRanges(tf, asset, vol, mult, opts);
           assert.deepStrictEqual(b, a, `computeSltpRanges diverged: ${sym} tf=${tf} mult=${mult} vol=${vol} price=${withPrice}`);
           sltpN++;
+          // Con ATR real también
+          const optsAtr = { ...opts, atr: 1.5, atrPeriod: 21 };
+          const aAtr = lib.computeSltpRanges(tf, asset, vol, mult, optsAtr);
+          const bAtr = core.computeSltpRanges(tf, asset, vol, mult, optsAtr);
+          assert.deepStrictEqual(bAtr, aAtr, `computeSltpRanges(atr) diverged: ${sym} tf=${tf}`);
+          sltpN++;
         }
       }
     }
   }
 }
 console.log(`  ✓ computeSltpRanges parity across ${sltpN} inputs`);
+
+// ── 4c. New SL/TP helpers parity ───────────────────────────────────────────
+const bars = Array.from({ length: 60 }, (_, i) => ({
+  o: 100 + i * 0.1, h: 100 + i * 0.1 + 1.5, l: 100 + i * 0.1 - 1, c: 100 + i * 0.1 + 0.5,
+}));
+for (const period of [1, 5, 14]) {
+  assert.strictEqual(core.computeWilderAtr(bars, period), lib.computeWilderAtr(bars, period), `computeWilderAtr period=${period} diverged`);
+}
+assert.deepStrictEqual(core.resampleBars(bars, 4), lib.resampleBars(bars, 4), 'resampleBars diverged');
+for (const tf of [1, 5, 15, 30, 60, 120, 240, 1440, 10080]) {
+  assert.deepStrictEqual(core.sltpIntervalFor(tf), lib.sltpIntervalFor(tf), `sltpIntervalFor tf=${tf} diverged`);
+}
+for (const strat of ['scalping', 'day', 'swing', 'position', 'bogus']) {
+  for (const regime of [null, 'low', 'normal', 'high']) {
+    assert.strictEqual(core.recommendSltpProfile(strat, regime), lib.recommendSltpProfile(strat, regime),
+      `recommendSltpProfile ${strat}/${regime} diverged`);
+  }
+}
+console.log('  ✓ SL/TP helpers parity (computeWilderAtr, resampleBars, sltpIntervalFor, recommendSltpProfile)');
 
 // ── 5. applyPatchesToXml parity against a real fixture ───────────────────
 const xmlPath = resolve(REPO_ROOT, 'extracted/config.xml');
@@ -126,4 +155,4 @@ assert.ok(sqbText.includes('config.original.xml'),
   'expected config.original.xml backup entry in built .sqb');
 console.log('  ✓ buildSqb includes config.original.xml backup entry');
 
-console.log(`\n${n + sltpN + 6} parity assertions passed.`);
+console.log(`\n${n + sltpN + 9} parity assertions passed.`);

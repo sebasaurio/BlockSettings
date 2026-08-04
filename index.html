@@ -554,13 +554,32 @@
           </span>
           <span>1 ATR ≈ <strong>{{ fmtNum(sltpMeta.atrPips) }} {{ sltpMeta.unit }}</strong>
             <span class="bsg-muted-sub">({{ fmtPct(sltpMeta.atrPct) }} del precio)</span>
+            <span v-if="sltpRealLoading" class="bsg-muted-sub">· calculando ATR real…</span>
+            <span v-else-if="sltpMeta.atrSource === 'real'" class="bsg-atr-real"
+              :title="'ATR de Wilder(' + sltpMeta.atrPeriod + ') calculado sobre el timeframe de trading real.'">✓ ATR real</span>
+            <span v-else class="bsg-muted-sub"
+              title="No se pudo descargar OHLC al timeframe de trading (offline/cache). Se usó la estimación σ×√tf.">· estimado</span>
           </span>
           <span>Eff mult: <strong>{{ fmtNum(sltpMeta.effMult) }}×</strong></span>
         </div>
 
+        <div v-if="sltpSuggestionMeta" class="bsg-sltp-suggest"
+          :class="{applied: !sltpSuggestionMeta.changed}">
+          <span aria-hidden="true">✨</span>
+          <strong>Sugerido:</strong> {{ sltpSuggestionMeta.label }}
+          <span class="bsg-muted-sub">({{ sltpSuggestionMeta.strategy }} + vol {{ sltpSuggestionMeta.regime }})</span>
+          <button v-if="sltpSuggestionMeta.changed" class="bsg-preset-btn"
+            @click="sltpProfile = sltpSuggestionMeta.key"
+            title="Aplicar el perfil sugerido" aria-label="Aplicar perfil sugerido">aplicar</button>
+        </div>
+
         <div class="bsg-sltp-profiles">
           <button v-for="p in SLTP_PROFILES" :key="p.key"
-            class="bsg-toggle-btn bsg-profile-chip" :class="{active: sltpProfile === p.key}"
+            class="bsg-toggle-btn bsg-profile-chip"
+            :class="{
+              active: sltpProfile === p.key,
+              suggested: sltpSuggestionMeta && sltpSuggestionMeta.key === p.key
+            }"
             @click="sltpProfile = p.key" :title="p.desc" :aria-label="p.label">
             <span aria-hidden="true">{{ p.icon }}</span> {{ p.label }}
           </button>
@@ -934,6 +953,44 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
   return {found:false,yahooSym:ys,interval,range,annualVol:0,dailyVol:0,lastPrice:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null,cached:false};
 }
 
+// fetchSltpRealAtr: descarga OHLC al timeframe de trading real (intervalo
+// Yahoo mapeado por sltpIntervalFor), re-muestrea si hace falta y calcula el
+// ATR de Wilder. Devuelve {atr, atrPeriod, interval, range} o null si falla.
+// Se usa para preferir ATR real sobre la estimación en computeSltpRanges.
+async function fetchSltpRealAtr(rawSym, tfMins) {
+  const ys = toYahooSym(rawSym);
+  const { interval, range, resample } = sltpIntervalFor(tfMins);
+  for (const host of ['query1','query2']) {
+    try {
+      const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`;
+      const url = LOCAL_PROXY
+        ? `${LOCAL_PROXY}?url=${encodeURIComponent(yahooUrl)}`
+        : CORS_PROXY
+          ? CORS_PROXY + encodeURIComponent(yahooUrl)
+          : yahooUrl;
+      const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
+      if (!r.ok) continue;
+      const j = await r.json();
+      const res = j.chart?.result?.[0]; if (!res) continue;
+      const q = res.indicators?.quote?.[0] || {};
+      const opens=q.open||[], highs=q.high||[], lows=q.low||[], closes=q.close||[];
+      const n=Math.min(opens.length,highs.length,lows.length,closes.length);
+      if (n < 20) continue;
+      let bars=[];
+      for(let i=0;i<n;i++){
+        const o=opens[i],h=highs[i],l=lows[i],c=closes[i];
+        if(o==null||h==null||l==null||c==null)continue;
+        bars.push({o,h,l,c});
+      }
+      if(resample) bars=resampleBars(bars,resample);
+      const atr=computeWilderAtr(bars,14);
+      if(!(atr>0)) continue;
+      return {atr,atrPeriod:14,interval,range,bars:bars.length};
+    } catch(_){continue;}
+  }
+  return null;
+}
+
 function classifySym(raw,quoteType) {
   const b=raw.trim().toUpperCase().replace(/[_\-].*$/,'');
   if(FUTURES_MAP[b]) {
@@ -1109,7 +1166,9 @@ function computeSltpRanges(tfMins, assetType, dailyVol, strategyMult=1.0, opts={
   const pip=pipSizeFor(sym,assetType);
   const unit=(assetType==='forex_major'||assetType==='forex_minor')?'pips':'points';
   const sigma=dailyVol>0?dailyVol:(BASE_VOL[assetType]||.01);
-  const atrPct=sigma*Math.sqrt(Math.max(1,tfMins)/1440)*1.6;
+  const realAtr=opts.atr>0?opts.atr:0;
+  const atrPeriod=opts.atrPeriod||14;
+  const atrPct=realAtr>0?realAtr/price:(sigma*Math.sqrt(Math.max(1,tfMins)/1440)*1.6);
   const atrPrice=atrPct*price;
   const atrPips=atrPrice/pip;
   const effMult=tfMult(tfMins)*strategyMult;
@@ -1130,8 +1189,63 @@ function computeSltpRanges(tfMins, assetType, dailyVol, strategyMult=1.0, opts={
       tp:{...tp,period:{min:p.tp.period[0],max:p.tp.period[1],step:1}}};
   }
   return {_meta:{sym,assetType,tfMins,strategyMult,effMult,sigma:parseFloat(sigma.toFixed(6)),
-    price,useRefPrice,pip,unit,atrPct:parseFloat(atrPct.toFixed(6)),atrPips:parseFloat(atrPips.toFixed(4))},
+    price,useRefPrice,pip,unit,atrPct:parseFloat(atrPct.toFixed(6)),atrPips:parseFloat(atrPips.toFixed(4)),
+    atrSource:realAtr>0?'real':'estimate',atrPeriod},
     profiles};
+}
+
+// ── Real ATR (Wilder) ───────────────────────────────────────────────────────
+// computeWilderAtr: ATR de Wilder sobre barras {o,h,l,c}. Devuelve 0 si faltan
+// barras. period por defecto 14 (default SQX).
+function computeWilderAtr(bars, period=14) {
+  if(!bars||bars.length<period+1)return 0;
+  let prevClose=bars[0].c;const trs=[];
+  for(let i=1;i<bars.length;i++){
+    const b=bars[i];
+    const tr=Math.max(b.h-b.l,Math.abs(b.h-prevClose),Math.abs(b.l-prevClose));
+    trs.push(tr);prevClose=b.c;
+  }
+  let atr=trs.slice(0,period).reduce((a,b)=>a+b,0)/period;
+  for(let i=period;i<trs.length;i++)atr=(atr*(period-1)+trs[i])/period;
+  return atr;
+}
+
+// resampleBars: agrupa barras finas en barras más gruesas (o=primero, h=max,
+// l=min, c=último). factor = tfMins_objetivo / mins_barra.
+function resampleBars(bars, factor) {
+  if(factor<=1||!bars||!bars.length)return bars;
+  const out=[];
+  for(let i=0;i<bars.length;i+=factor){
+    const slice=bars.slice(i,i+factor);
+    if(!slice.length)continue;
+    out.push({o:slice[0].o,h:Math.max(...slice.map(b=>b.h)),l:Math.min(...slice.map(b=>b.l)),c:slice[slice.length-1].c});
+  }
+  return out;
+}
+
+// sltpIntervalFor: mapea un timeframe (min) al intervalo+range de Yahoo y al
+// factor de resample (si Yahoo no tiene el timeframe directo, p.ej. H4).
+function sltpIntervalFor(tfMins) {
+  const m=Math.max(1,tfMins);
+  if(m<=1)return{interval:'1m',range:'7d'};
+  if(m<=5)return{interval:'5m',range:'60d'};
+  if(m<=15)return{interval:'15m',range:'60d'};
+  if(m<=30)return{interval:'30m',range:'60d'};
+  if(m<=60)return{interval:'60m',range:'730d'};
+  if(m<=240)return{interval:'60m',range:'730d',resample:Math.round(m/60)}; // H2/H4
+  if(m<=1440)return{interval:'1d',range:'5y'};                               // D1
+  return{interval:'1wk',range:'10y'};                                        // W1+
+}
+
+// ── SL/TP auto-recommendation ──────────────────────────────────────────────
+const SLTP_PROFILE_ORDER=['ultra_tight','aggressive','tight','medium','recommended','high','conservative','ultra_wide'];
+const SLTP_STRAT_BASE={scalping:'tight',day:'recommended',swing:'high',position:'conservative'};
+function recommendSltpProfile(strategyKey, regime) {
+  const base=SLTP_STRAT_BASE[strategyKey]||'recommended';
+  let idx=SLTP_PROFILE_ORDER.indexOf(base);
+  if(regime==='high')idx=Math.min(SLTP_PROFILE_ORDER.length-1,idx+1);
+  else if(regime==='low')idx=Math.max(0,idx-1);
+  return SLTP_PROFILE_ORDER[idx];
 }
 
 // ── PATCH LIST ─────────────────────────────────────────────────────────────
@@ -2317,7 +2431,7 @@ function useTable(cfg, cal, asset, overrides=null) {
   };
 }
 
-function useUI(cfg, cal, asset, history) {
+function useUI(cfg, cal, asset, history, onAnalyzeSuccess) {
   function toast(msg, type = 'success', title = null, ttl = null, actions = null) {
     const container = document.querySelector('.bsg-toast-container');
     if (!container) return;
@@ -2397,28 +2511,8 @@ function useUI(cfg, cal, asset, history) {
     toast(`Símbolo ${symRaw} no encontrado`, 'error');
   }
 
-  // Side-effect compartido: cuando analyze() termina OK con datos reales,
-  // guarda en historial. Se inyecta desde setup().
-  let onAnalyzeSuccess = (info) => {
-    history.addToHistory({
-      id: Date.now() + ':' + Math.random().toString(36).slice(2,8),
-      ts: Date.now(),
-      sym: cfg.selectedSym.value.sym,
-      name: cfg.selectedSym.value.name,
-      type: cfg.selectedSym.value.type,
-      tf: cfg.tfLabel.value,
-      mode: cal.strategyMode.value,
-      kit: cal.activeKit.value,
-      interval: cfg.histInterval.value,
-      range: cfg.histRange.value,
-      annualVol: info.annualVol,
-      dailyVol: info.dailyVol,
-      volRegime: info.volRegime?.regime || null,
-      effMult: asset.ranges.value._effMult,
-      tfMult: asset.ranges.value._tfMult,
-      volMult: asset.ranges.value._volMult,
-    });
-  };
+  // onAnalyzeSuccess (historial + ATR real + recomendación de perfil) se
+  // inyecta desde setup() para que useUI no dependa de ese estado.
 
   // Restore calibration from history entry
   function restoreCalibration(entry) {
@@ -2755,22 +2849,63 @@ function bsgInit() {
       const history  = useHistory(cfg, cal, asset);
       const overrides= useOverrides();                        // F1.4
       const table    = useTable(cfg, cal, asset, overrides); // F1.4
-      const ui       = useUI(cfg, cal, asset, history);
+      const ui       = useUI(cfg, cal, asset, history, onAnalyzeSuccess);
       const download = useDownload(cfg, cal, asset, table, ui, overrides); // F1.4
       const presets  = usePresets(cfg, cal, asset, table);   // F1.2
       const preview  = usePreview(asset, overrides);          // F1.3+F1.4
 
       // ── Panel de referencia SL/TP (F4.1: no parchea el .sqb) ──────────
       const sltpProfile = Vue.ref('recommended');
+      const sltpRealAtr = Vue.ref(null);   // {atr, atrPeriod} | null — ATR real de Wilder
+      const sltpRealLoading = Vue.ref(false);
+
+      // Carga el ATR real del timeframe de trading en segundo plano. Si falla,
+      // computeSltpRanges usa la estimación (atrSource='estimate').
+      async function loadRealAtr() {
+        const sym = cfg.selectedSym.value?.sym;
+        if (!sym) { sltpRealAtr.value = null; return; }
+        sltpRealLoading.value = true;
+        try {
+          const atr = await fetchSltpRealAtr(sym, cfg.tfMins.value);
+          sltpRealAtr.value = atr;
+        } catch(_) { sltpRealAtr.value = null; }
+        finally { sltpRealLoading.value = false; }
+      }
+
+      // Sugerencia automática de perfil según modo de estrategia + vol régimen.
+      const sltpSuggestion = Vue.computed(() => {
+        const regime = asset.assetInfo.value?.volRegime?.regime || null;
+        return recommendSltpProfile(cal.strategyMode.value, regime);
+      });
+      const sltpSuggestionMeta = Vue.computed(() => {
+        const d = sltpData.value;
+        const key = sltpSuggestion.value;
+        const p = d && d.profiles[key];
+        const regime = asset.assetInfo.value?.volRegime?.regime || 'normal';
+        return {
+          key,
+          label: p ? p.label : key,
+          regime,
+          strategy: STRATEGY_MODES[cal.strategyMode.value]?.label || cal.strategyMode.value,
+          changed: key !== sltpProfile.value,
+        };
+      });
+
       const sltpData = Vue.computed(() => {
         if (asset.state.value !== 'ready' || !asset.ranges.value || !asset.ranges.value._effMult) return null;
         const info = asset.assetInfo.value || {};
+        const real = sltpRealAtr.value;
         return computeSltpRanges(
           cfg.tfMins.value,
           info.assetType || 'forex_major',
           info.dailyVol || 0,
           cal.currentStrategy.value.mult,
-          { sym: cfg.selectedSym.value?.sym, lastPrice: info.lastPrice }
+          {
+            sym: cfg.selectedSym.value?.sym,
+            lastPrice: info.lastPrice,
+            atr: real ? real.atr : 0,
+            atrPeriod: real ? real.atrPeriod : 14,
+          }
         );
       });
       const sltpMeta = Vue.computed(() => (sltpData.value ? sltpData.value._meta : null));
@@ -2789,8 +2924,8 @@ function bsgInit() {
       };
 
       // onAnalyzeSuccess se inyecta como side-effect de asset.analyze().
-      // Asi useAssetData no depende de useHistory (rompe ciclo).
-      const onAnalyzeSuccess = (info) => {
+      // Function declaration (hoisted) para poder pasarla a useUI arriba.
+      function onAnalyzeSuccess(info) {
         history.addToHistory({
           id: Date.now() + ':' + Math.random().toString(36).slice(2,8),
           ts: Date.now(),
@@ -2809,7 +2944,11 @@ function bsgInit() {
           tfMult: asset.ranges.value._tfMult,
           volMult: asset.ranges.value._volMult,
         });
-      };
+        // ATR real del timeframe de trading (asíncrono, no bloquea la UI)
+        loadRealAtr();
+        // Recomendación automática de perfil según estrategia + régimen de vol
+        sltpProfile.value = sltpSuggestion.value;
+      }
 
       // Wrappers que pasan el callback de historial
       function analyze() { return asset.analyze(onAnalyzeSuccess); }
@@ -3045,7 +3184,8 @@ function bsgInit() {
         onOverrideChange, onResetRowOverride, onResetAllOverrides,
         // F4.1: panel SL/TP
         sltpProfile, sltpData, sltpMeta, currentSltp, fmtPct, fmtNum,
-        SLTP_PROFILES, SLTP_SQX_DEFAULTS,
+        sltpSuggestion, sltpSuggestionMeta, sltpRealLoading,
+        SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
         // download
         analyze, download: download.download, downloadDefault: download.downloadDefault,
         exportCSV: download.exportCSV, exportJSON: download.exportJSON,

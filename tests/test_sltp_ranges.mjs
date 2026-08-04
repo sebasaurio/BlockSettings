@@ -11,6 +11,11 @@ import {
   pipSizeFor,
   computeSltpRanges,
   REF_PRICE,
+  computeWilderAtr,
+  resampleBars,
+  sltpIntervalFor,
+  recommendSltpProfile,
+  SLTP_PROFILE_ORDER,
 } from './lib_bsg.mjs';
 
 let n = 0;
@@ -145,6 +150,84 @@ t('sin NaN / Infinity en ningún perfil ni método (con y sin precio)', () => {
       }
     }
   }
+});
+
+// ── ATR real (Wilder) ──────────────────────────────────────────────────────
+t('computeWilderAtr: 0 si no hay suficientes barras, ATR>0 con datos', () => {
+  assert.equal(computeWilderAtr(null, 14), 0);
+  assert.equal(computeWilderAtr([], 14), 0);
+  assert.equal(computeWilderAtr([{o:1,h:1,l:1,c:1}], 14), 0);
+  const bars = Array.from({ length: 30 }, (_, i) => ({
+    o: 100 + i * 0.1, h: 100 + i * 0.1 + 1, l: 100 + i * 0.1 - 1, c: 100 + i * 0.1 + 0.5,
+  }));
+  assert.ok(computeWilderAtr(bars, 14) > 0);
+});
+
+t('computeWilderAtr: sigue el True Range esperado en barras constantes', () => {
+  // TR = h - l en cada barra (sin gaps); ATR(1) = TR medio.
+  const bars = Array.from({ length: 10 }, () => ({ o: 100, h: 102, l: 99, c: 101 }));
+  assert.equal(computeWilderAtr(bars, 1), 3);
+  assert.equal(computeWilderAtr(bars, 4), 3);
+});
+
+// ── resampleBars ───────────────────────────────────────────────────────────
+t('resampleBars: agrupa o/h/l/c correctamente', () => {
+  const bars = [
+    { o: 10, h: 12, l: 9, c: 11 },
+    { o: 11, h: 15, l: 10, c: 14 },
+    { o: 14, h: 16, l: 13, c: 15 },
+    { o: 15, h: 18, l: 14, c: 17 },
+  ];
+  const out = resampleBars(bars, 2);
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0], { o: 10, h: 15, l: 9, c: 14 });
+  assert.deepEqual(out[1], { o: 14, h: 18, l: 13, c: 17 });
+  assert.equal(resampleBars(bars, 1), bars);
+  assert.equal(resampleBars(null, 2), null);
+});
+
+// ── sltpIntervalFor ────────────────────────────────────────────────────────
+t('sltpIntervalFor: mapea timeframes a intervalos/range de Yahoo', () => {
+  assert.deepEqual(sltpIntervalFor(1),  { interval: '1m',  range: '7d' });
+  assert.deepEqual(sltpIntervalFor(15), { interval: '15m', range: '60d' });
+  assert.deepEqual(sltpIntervalFor(60), { interval: '60m', range: '730d' });
+  assert.deepEqual(sltpIntervalFor(240), { interval: '60m', range: '730d', resample: 4 });
+  assert.deepEqual(sltpIntervalFor(1440), { interval: '1d', range: '5y' });
+  assert.deepEqual(sltpIntervalFor(10080), { interval: '1wk', range: '10y' });
+});
+
+// ── computeSltpRanges con ATR real ─────────────────────────────────────────
+t('atrSource="real" cuando se pasa opts.atr; "estimate" si no', () => {
+  const est = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  const real = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, atr: 0.003 });
+  assert.equal(est._meta.atrSource, 'estimate');
+  assert.equal(real._meta.atrSource, 'real');
+  assert.equal(real._meta.atrPeriod, 14);
+  // atrPct = atr/price con ATR real
+  assert.ok(Math.abs(real._meta.atrPct - 0.003 / 1.1) < 1e-6);
+  // atrPeriod custom
+  assert.equal(r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, atr: 0.003, atrPeriod: 21 })._meta.atrPeriod, 21);
+});
+
+// ── recommendSltpProfile ───────────────────────────────────────────────────
+t('recommendSltpProfile: base por estrategia + ajuste por régimen de vol', () => {
+  assert.equal(recommendSltpProfile('scalping', null), 'tight');
+  assert.equal(recommendSltpProfile('day', null), 'recommended');
+  assert.equal(recommendSltpProfile('swing', null), 'high');
+  assert.equal(recommendSltpProfile('position', null), 'conservative');
+  // vol alta → un escalón más amplio
+  assert.equal(recommendSltpProfile('day', 'high'), 'high');
+  // vol baja → un escalón más ajustado
+  assert.equal(recommendSltpProfile('day', 'low'), 'medium');
+  // clamp en los extremos
+  assert.equal(recommendSltpProfile('scalping', 'low'), 'aggressive'); // tight → un paso abajo
+  assert.equal(recommendSltpProfile('position', 'high'), 'ultra_wide'); // conservative → arriba del todo
+});
+
+t('SLTP_PROFILE_ORDER cubre los 8 perfiles sin duplicados', () => {
+  assert.equal(SLTP_PROFILE_ORDER.length, 8);
+  assert.equal(new Set(SLTP_PROFILE_ORDER).size, 8);
+  for (const p of SLTP_PROFILES) assert.ok(SLTP_PROFILE_ORDER.includes(p.key), p.key);
 });
 
 console.log(`\n${n} assertions passed.`);
