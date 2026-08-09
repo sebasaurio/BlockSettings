@@ -8,6 +8,8 @@
 <script src="/api/config.js"></script>
 <!-- F3.1: constantes en archivo único. Fuente de verdad: data/bsg-data.mjs -->
 <script src="./data/bsg-data.js"></script>
+<!-- F5: mapeo MT5 → formulario SQX "Add Instrument". Fuente: data/sqx-mapper.js -->
+<script src="./data/sqx-mapper.js"></script>
 <link rel="stylesheet" href="bsg-styles.css">
 </head>
 <body>
@@ -792,6 +794,104 @@
       <div v-else style="font-size:11px;color:var(--muted);padding:10px;text-align:center;font-style:italic">
         Aún no tienes presets. Configura símbolo+TF+modo y pulsa <strong>💾 Guardar</strong>.
       </div>
+    </div>
+
+    <!-- F5: Symbol Specifications → SQX -->
+    <div class="bsg-card bsg-sqspec">
+      <div class="bsg-card-title">🧬 Symbol Specifications → SQX</div>
+      <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-bottom:10px">
+        Sube el CSV que genera <code>SymbolSpecificationsToCSV.mq5</code> y copia
+        los campos del formulario <em>Add Instrument</em> de SQX. Click en una celda
+        para copiar su valor. Commission model se deja vacío (SQX lo rellena desde otra fuente).
+      </div>
+
+      <!-- Dropzone -->
+      <div class="bsg-sqspec-drop"
+        :class="{'bsg-sqspec-drop-active': sqxSpecDrag}"
+        @dragover.prevent="sqxSpecDrag=true"
+        @dragleave.prevent="sqxSpecDrag=false"
+        @drop.prevent="onSqxSpecDrop"
+        @click="$refs.sqxSpecFile.click()">
+        <input ref="sqxSpecFile" type="file" accept=".csv,text/csv,text/plain" hidden
+          @change="onSqxSpecFile" />
+        <div class="bsg-sqspec-drop-icon" aria-hidden="true">📄</div>
+        <div class="bsg-sqspec-drop-text">
+          <strong>Arrastra el CSV aquí</strong> o haz click para seleccionar
+        </div>
+        <div class="bsg-sqspec-drop-hint">Symbol,Type,Property,Value · generado por el script MQL5</div>
+      </div>
+
+      <!-- Opciones de mapeo -->
+      <div v-if="sqxSpecSymbols.length" class="bsg-sqspec-options">
+        <label class="bsg-sqspec-toggle">
+          <input type="checkbox" v-model="sqxSpecCleanSuffix" />
+          <span>Limpiar sufijo de broker (XAUUSDm → XAUUSD)</span>
+        </label>
+        <label class="bsg-sqspec-toggle">
+          <input type="checkbox" v-model="sqxSpecConvertFx" />
+          <span>Convertir a USD pares sin dólar</span>
+        </label>
+        <button class="bsg-preset-btn" @click="sqxCopyAll" title="Copiar toda la tabla como TSV">📋 Copiar todo</button>
+      </div>
+
+      <!-- Tipos de cambio FX (monedas de beneficio ≠ USD) -->
+      <div v-if="sqxFxCcies.length" class="bsg-sqspec-fx">
+        <div class="bsg-sqspec-fx-head">
+          <span>💱 Tipos de cambio → USD</span>
+          <span v-if="sqxFxLoading" class="bsg-sqspec-fx-loading">cargando…</span>
+          <button v-else class="bsg-preset-btn" @click="retryFxRates">🔄 Reintentar</button>
+        </div>
+        <div v-if="sqxFxMissing.length" class="bsg-sqspec-fx-warn">
+          ⚠ Sin tasa para: {{ sqxFxMissing.join(', ') }} — los valores quedan en su moneda original.
+        </div>
+        <div class="bsg-sqspec-fx-list">
+          <label v-for="ccy in sqxFxCcies" :key="ccy" class="bsg-sqspec-fx-item">
+            <span class="bsg-sqspec-fx-ccy">{{ ccy }} → USD</span>
+            <input type="number" step="any" min="0" :placeholder="sqxFxRates[ccy] || '—'"
+              @change="setFxRate(ccy, $event.target.value)"
+              :value="sqxFxRates[ccy] || ''" class="bsg-sqspec-fx-input" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Tabla -->
+      <div v-if="sqxSpecTable.length" class="bsg-sqspec-table-wrap bsg-thin-scroll">
+        <table class="bsg-ranges bsg-sqspec-table">
+          <thead>
+            <tr>
+              <th class="bsg-sqspec-fld">Campo SQX</th>
+              <th v-for="s in sqxSpecSymbols" :key="s" class="bsg-sqspec-sym">{{ s }}</th>
+              <th class="bsg-sqspec-copy"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in sqxSpecTable" :key="row.key" :class="{'bsg-sqspec-row-editable': row.editable}">
+              <td class="bsg-sqspec-fld">
+                <div class="bsg-sqspec-fld-label"><strong>{{ row.label }}</strong></div>
+                <div v-if="row.desc" class="bsg-sqspec-fld-desc">{{ row.desc }}</div>
+              </td>
+              <td v-for="s in sqxSpecSymbols" :key="s" class="bsg-sqspec-cell" @click="sqxCopyCell($event, row, s)">
+                <input v-if="row.key==='rolloutHour'"
+                  class="bsg-sqspec-input" type="time"
+                  :value="row.values[s]"
+                  @click.stop
+                  @change="onSqxRolloutChange(s, $event.target.value)" />
+                <input v-else
+                  class="bsg-sqspec-input" readonly
+                  :value="row.values[s]"
+                  :title="'Click para copiar: ' + row.values[s]"
+                  @focus="e=>e.target.select()" />
+              </td>
+              <td class="bsg-sqspec-copy">
+                <button class="bsg-preset-btn" @click="sqxCopyRow(row)" title="Copiar fila como TSV">📋</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Estado vacío -->
+      <div v-else class="bsg-sqspec-empty">Sin CSV cargado. Arrastra un archivo arriba para ver los campos SQX.</div>
     </div>
 
   </div><!-- /right -->
@@ -2431,6 +2531,203 @@ function useTable(cfg, cal, asset, overrides=null) {
   };
 }
 
+// F5: composable de la sección "Symbol Specifications → SQX".
+// Recibe el CSV de SymbolSpecificationsToCSV.mq5 y mapea las propiedades MT5
+// a los campos del formulario "Add Instrument" de SQX. El mapeo vive en
+// data/sqx-mapper.js (window.SQX_MAPPER); aquí solo se orquesta la UI.
+function useSqxSpecs(ui) {
+  const { ref, computed, reactive } = Vue;
+  const mapper = window.SQX_MAPPER;
+
+  const csvText = ref('');                 // contenido del CSV cargado
+  const sqxSpecDrag = ref(false);
+  const sqxSpecCleanSuffix = ref(true);
+  const sqxSpecConvertFx = ref(true);      // convertir a USD pares sin dólar
+  const sqxFxRates = reactive({});         // { GBP: 1.27, EUR: 1.09, ... } — CCY → USD
+  const sqxFxLoading = ref(false);
+  const sqxRolloutEdits = reactive({});    // { symbol: 'HH:MM' } - rollout editable por símbolo
+
+  // Monedas de beneficio (quote) distintas de USD presentes en el CSV.
+  // Para esas, el point value y los swaps están en otra moneda y conviene
+  // traer el tipo de cambio CCY→USD (vía Yahoo) para convertirlos.
+  const sqxQuoteCcies = computed(() => {
+    const data = sqxSpecData.value;
+    if (!data) return [];
+    const set = new Set();
+    for (const sym of data.keys()) {
+      const q = data.get(sym).get('SYMBOL_CURRENCY_PROFIT')?.value;
+      if (q && q !== 'USD') set.add(q);
+    }
+    return [...set].sort();
+  });
+
+  // Tipos de cambio disponibles en sqxFxRates que aplican al CSV
+  const sqxFxRateList = computed(() =>
+    sqxQuoteCcies.value
+      .filter((c) => sqxFxRates[c])
+      .map((c) => ({ ccy: c, rate: sqxFxRates[c] }))
+  );
+  const sqxFxMissing = computed(() =>
+    sqxQuoteCcies.value.filter((c) => !sqxFxRates[c])
+  );
+
+  // Trae el tipo de cambio CCY→USD desde Yahoo (p. ej. 'GBPUSD=X').
+  // Reutiliza fetchAssetInfo: para un par de divisas el lastPrice es la tasa.
+  async function fetchFxRate(ccy) {
+    const info = await fetchAssetInfo(ccy + 'USD', 'forex_major', '1d', '1d');
+    const rate = info?.lastPrice;
+    if (!(rate > 0)) throw new Error('sin tasa para ' + ccy);
+    sqxFxRates[ccy] = rate;
+    return rate;
+  }
+
+  // Carga las tasas de todas las monedas de beneficio ≠ USD del CSV.
+  async function loadFxRates() {
+    const ccies = sqxQuoteCcies.value;
+    if (!ccies.length) return;
+    sqxFxLoading.value = true;
+    let okN = 0, errN = 0;
+    await Promise.allSettled(ccies.map(async (ccy) => {
+      try { await fetchFxRate(ccy); okN++; }
+      catch (e) { errN++; console.warn('[bsg] FX rate fail', ccy, e.message); }
+    }));
+    sqxFxLoading.value = false;
+    if (errN > 0) ui.toast(`${errN} tasa(s) FX sin cargar (sin internet?)`, 'warn', '🧬 Specs');
+    if (okN > 0) ui.toast(`${okN} tasa(s) FX cargadas de Yahoo`, 'success', '🧬 Specs');
+  }
+
+  // Reintento manual (botón) o entrada manual de tasa.
+  async function retryFxRates() { await loadFxRates(); }
+  function setFxRate(ccy, raw) {
+    const r = parseFloat(raw);
+    if (!isFinite(r) || r <= 0) delete sqxFxRates[ccy];
+    else sqxFxRates[ccy] = r;
+  }
+
+  // Map<symbol, Map<property, {type,value}>>, null si aún no se cargó
+  const sqxSpecData = computed(() => {
+    if (!csvText.value) return null;
+    try { return mapper.parseCsv(csvText.value); }
+    catch (e) {
+      ui.toast(e.message, 'error', '🧬 Specs');
+      return null;
+    }
+  });
+
+  const sqxSpecSymbols = computed(() =>
+    sqxSpecData.value ? Array.from(sqxSpecData.value.keys()) : []
+  );
+
+  const sqxMapperOpts = computed(() => ({
+    cleanSuffix: sqxSpecCleanSuffix.value,
+    defaultRolloutHour: '23:00',
+    convertToUSD: sqxSpecConvertFx.value,
+    fxRates: { ...sqxFxRates },
+  }));
+
+  // Para cada símbolo, el resultado del mapeo completo
+  const sqxSpecBySymbol = computed(() => {
+    const data = sqxSpecData.value;
+    if (!data) return {};
+    const out = {};
+    for (const sym of data.keys()) {
+      out[sym] = mapper.mapSymbolToSqx(sym, data.get(sym), sqxMapperOpts.value);
+    }
+    return out;
+  });
+
+  // Fila por campo SQX: { key, label, editable, values: {sym: valor} }
+  const sqxSpecTable = computed(() => {
+    const bySym = sqxSpecBySymbol.value;
+    const symbols = sqxSpecSymbols.value;
+    if (!symbols.length) return [];
+    return mapper.SQX_FIELDS.map((f) => {
+      const values = {};
+      for (const s of symbols) {
+        const v = bySym[s][f.key];
+        values[s] = f.key === 'rolloutHour'
+          ? (sqxRolloutEdits[s] || v)
+          : v;
+      }
+      return { key: f.key, label: f.label, desc: f.desc || '', editable: f.key === 'rolloutHour', values };
+    });
+  });
+
+  function readFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      csvText.value = String(reader.result || '');
+      // al cargar un CSV nuevo se descartan las tasas FX previas y se recalculan
+      for (const k of Object.keys(sqxFxRates)) delete sqxFxRates[k];
+      if (!sqxSpecSymbols.value.length) {
+        ui.toast('No se detectaron símbolos en el CSV', 'warn', '🧬 Specs');
+        return;
+      }
+      ui.toast(`${sqxSpecSymbols.value.length} símbolo${sqxSpecSymbols.value.length > 1 ? 's' : ''} cargado${sqxSpecSymbols.value.length > 1 ? 's' : ''}`, 'success', '🧬 Specs');
+      loadFxRates();
+    };
+    reader.onerror = () => ui.toast('No se pudo leer el archivo', 'error', '🧬 Specs');
+    reader.readAsText(file);
+  }
+
+  function onSqxSpecFile(ev) {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    readFile(file);
+    ev.target.value = '';
+  }
+
+  function onSqxSpecDrop(ev) {
+    sqxSpecDrag.value = false;
+    const file = ev.dataTransfer?.files?.[0];
+    if (!file) return;
+    readFile(file);
+  }
+
+  function onSqxRolloutChange(symbol, value) {
+    sqxRolloutEdits[symbol] = value;
+  }
+
+  // Copia el valor de una celda (si el usuario clickeó en el input de rollout,
+  // el @click.stop evita llegar aquí).
+  async function sqxCopyCell(ev, row, symbol) {
+    const val = row.values[symbol];
+    if (val === undefined || val === '') return;
+    const ok = await ui.copyToClipboard(val);
+    ui.toast(ok ? `Copiado: ${val}` : 'No se pudo copiar', ok ? 'success' : 'error', '🧬 Specs', 1200);
+  }
+
+  function sqxCopyRow(row) {
+    const line = [row.label, ...sqxSpecSymbols.value.map((s) => row.values[s])].join('\t');
+    copyText(line, `Fila "${row.label}" copiada como TSV`);
+  }
+
+  function sqxCopyAll() {
+    const syms = sqxSpecSymbols.value;
+    const head = ['Campo SQX', ...syms].join('\t');
+    const rows = mapper.SQX_FIELDS.map((f) => {
+      const line = [f.label];
+      for (const s of syms) line.push(sqxSpecTable.value.find((r) => r.key === f.key).values[s]);
+      return line.join('\t');
+    });
+    copyText([head, ...rows].join('\n'), `Tabla completa (${syms.length} símbolos) copiada`);
+  }
+
+  async function copyText(text, msg) {
+    const ok = await ui.copyToClipboard(text);
+    ui.toast(ok ? msg : 'No se pudo copiar', ok ? 'success' : 'error', '🧬 Specs');
+  }
+
+  return {
+    sqxSpecDrag, sqxSpecCleanSuffix, sqxSpecConvertFx,
+    sqxFxRates, sqxFxRateList, sqxFxMissing, sqxFxLoading, sqxFxCcies: sqxQuoteCcies,
+    sqxSpecSymbols, sqxSpecTable,
+    onSqxSpecFile, onSqxSpecDrop, onSqxSpecRolloutChange: onSqxRolloutChange,
+    retryFxRates, setFxRate,
+    sqxCopyCell, sqxCopyRow, sqxCopyAll,
+  };
+}
+
 function useUI(cfg, cal, asset, history, onAnalyzeSuccess) {
   function toast(msg, type = 'success', title = null, ttl = null, actions = null) {
     const container = document.querySelector('.bsg-toast-container');
@@ -2853,6 +3150,7 @@ function bsgInit() {
       const download = useDownload(cfg, cal, asset, table, ui, overrides); // F1.4
       const presets  = usePresets(cfg, cal, asset, table);   // F1.2
       const preview  = usePreview(asset, overrides);          // F1.3+F1.4
+      const sqspec   = useSqxSpecs(ui);                       // F5
 
       // ── Panel de referencia SL/TP (F4.1: no parchea el .sqb) ──────────
       const sltpProfile = Vue.ref('recommended');
@@ -3186,6 +3484,17 @@ function bsgInit() {
         sltpProfile, sltpData, sltpMeta, currentSltp, fmtPct, fmtNum,
         sltpSuggestion, sltpSuggestionMeta, sltpRealLoading,
         SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
+        // F5: Symbol Specifications → SQX
+        sqxSpecDrag: sqspec.sqxSpecDrag, sqxSpecCleanSuffix: sqspec.sqxSpecCleanSuffix,
+        sqxSpecConvertFx: sqspec.sqxSpecConvertFx,
+        sqxFxRates: sqspec.sqxFxRates, sqxFxRateList: sqspec.sqxFxRateList,
+        sqxFxMissing: sqspec.sqxFxMissing, sqxFxLoading: sqspec.sqxFxLoading,
+        sqxFxCcies: sqspec.sqxFxCcies,
+        sqxSpecSymbols: sqspec.sqxSpecSymbols, sqxSpecTable: sqspec.sqxSpecTable,
+        onSqxSpecFile: sqspec.onSqxSpecFile, onSqxSpecDrop: sqspec.onSqxSpecDrop,
+        onSqxRolloutChange: sqspec.onSqxSpecRolloutChange,
+        retryFxRates: sqspec.retryFxRates, setFxRate: sqspec.setFxRate,
+        sqxCopyCell: sqspec.sqxCopyCell, sqxCopyRow: sqspec.sqxCopyRow, sqxCopyAll: sqspec.sqxCopyAll,
         // download
         analyze, download: download.download, downloadDefault: download.downloadDefault,
         exportCSV: download.exportCSV, exportJSON: download.exportJSON,
