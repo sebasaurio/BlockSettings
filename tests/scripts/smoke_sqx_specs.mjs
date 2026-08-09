@@ -102,6 +102,12 @@ server.listen(PORT, async () => {
       if (v !== '0.0001') throw new Error('got ' + v);
     });
 
+    await t('la nota bajo el spread muestra la división (10 pts ÷ 10 t/pip)', async () => {
+      const spreadRow = page.locator('.bsg-sqspec-table tbody tr', { hasText: 'Default spread' });
+      const note = await spreadRow.locator('.bsg-sqspec-calc').nth(1).textContent();
+      if (note !== '10 pts ÷ 10 t/pip') throw new Error('got ' + note);
+    });
+
     // ── Conversión FX: EURGBP (moneda de beneficio GBP) ────────────────────
     await t('panel FX aparece con GBP (EURGBP usa beneficio en GBP)', async () => {
       const ccies = await page.locator('.bsg-sqspec-fx-ccy').allTextContents();

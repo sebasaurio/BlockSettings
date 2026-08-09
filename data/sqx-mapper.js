@@ -179,7 +179,18 @@
 
     var dataType = mapDataType(str('SYMBOL_CATEGORY'), base, quote);
     var isForex = dataType === 'Forex';
-    var ticksPerPip = isForex ? 10 : 1;
+    // Ticks por pip (SQX: 1 pip = 10 ticks en divisas de 5 digitos, 3 para JPY;
+    // 1 tick en divisas de 4/2 digitos y en el resto de activos). Se deriva de
+    // SYMBOL_DIGITS para no asumir broker de 5 digitos. Sin DIGITS, se asume 10.
+    var ticksPerPip = 1;
+    if (isForex) {
+      if (int('SYMBOL_DIGITS') > 0) {
+        var pipSize = quote === 'JPY' ? 0.01 : 0.0001;
+        ticksPerPip = Math.max(1, Math.round(pipSize * Math.pow(10, int('SYMBOL_DIGITS'))));
+      } else {
+        ticksPerPip = 10;
+      }
+    }
 
     var pipTickStep = tickSize > 0 ? tickSize : point;
     var pipTickSize = pipTickStep * ticksPerPip;
@@ -236,6 +247,34 @@
 
     var rolloverDay = DAYS[int('SYMBOL_SWAP_ROLLOVER3DAYS')] || 'WEDNESDAY';
 
+    // Notas de cálculo (solo lectura, para mostrarlas en la UI bajo cada valor).
+    // Documentan de dónde sale el número y muestran la división/conversión real.
+    var pvNote;
+    if (isForex && contractSize > 0) {
+      pvNote = 'contractSize ' + fmtNum(contractSize);
+      if (pointCcy && pointCcy !== 'USD') pvNote += ' ' + pointCcy + '→USD';
+    } else if (tickSize > 0 && tickValue > 0) {
+      pvNote = 'tickValue/tickSize ' + fmtNum(tickValue) + ' ÷ ' + fmtNum(tickSize);
+    } else {
+      pvNote = 'contractSize ' + fmtNum(contractSize);
+    }
+    var swapNote = function (pts) {
+      var ccy = swapCcy(swapMode);
+      var s = swapMode === 1
+        ? fmtNum(pts, 6) + ' pts × point'
+        : fmtNum(pts, 6) + (ccy ? ' ' + ccy : '');
+      if (ccy && ccy !== 'USD') s += ' ' + ccy + '→USD';
+      return s;
+    };
+    var note = {
+      pipTickSize: 'tickSize ' + fmtNum(pipTickStep) + ' × ' + ticksPerPip,
+      pointValueUSD: pvNote,
+      defaultSpreadPips: int('SYMBOL_SPREAD') + ' pts ÷ ' + ticksPerPip + ' t/pip',
+      minDistance: stopsLevel + ' pts ÷ ' + ticksPerPip + ' t/pip',
+      swapLongUSD: swapNote(swapLongPts),
+      swapShortUSD: swapNote(swapShortPts)
+    };
+
     return {
       instrument: cleanInstrument(symbol, cleanSuffix),
       description: str('SYMBOL_DESCRIPTION'),
@@ -253,7 +292,8 @@
       swapLongUSD: fmtNum(swapLongUSD, 6),
       swapShortUSD: fmtNum(swapShortUSD, 6),
       tripleSwapOn: rolloverDay,
-      rolloutHour: defaultRolloutHour
+      rolloutHour: defaultRolloutHour,
+      note: note
     };
   }
 

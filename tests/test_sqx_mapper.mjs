@@ -144,6 +144,53 @@ const US500_CSV = [
   'US500,String,SYMBOL_CATEGORY,Indices',
 ].join('\n');
 
+// EURUSD de broker de 4 dígitos: 1 pip = 1 tick (SYMBOL_DIGITS=4).
+const EURUSD4_CSV = [
+  'Symbol,Type,Property,Value',
+  'EURUSD4,Integer,SYMBOL_DIGITS,4',
+  'EURUSD4,Integer,SYMBOL_SPREAD,10',
+  'EURUSD4,Integer,SYMBOL_SWAP_MODE,1',
+  'EURUSD4,Double,SYMBOL_POINT,0.0001',
+  'EURUSD4,Double,SYMBOL_TRADE_TICK_SIZE,0.0001',
+  'EURUSD4,Double,SYMBOL_TRADE_TICK_VALUE,10.0',
+  'EURUSD4,Double,SYMBOL_TRADE_CONTRACT_SIZE,100000',
+  'EURUSD4,String,SYMBOL_CURRENCY_BASE,EUR',
+  'EURUSD4,String,SYMBOL_CURRENCY_PROFIT,USD',
+  'EURUSD4,String,SYMBOL_CATEGORY,Currency',
+].join('\n');
+
+// USDJPY de 3 dígitos: 1 pip = 10 ticks. El ejemplo del staff SQX: 100000 JPY → 972 USD.
+const USDJPY3_CSV = [
+  'Symbol,Type,Property,Value',
+  'USDJPY3,Integer,SYMBOL_DIGITS,3',
+  'USDJPY3,Integer,SYMBOL_SPREAD,8',
+  'USDJPY3,Integer,SYMBOL_SWAP_MODE,1',
+  'USDJPY3,Double,SYMBOL_POINT,0.001',
+  'USDJPY3,Double,SYMBOL_TRADE_TICK_SIZE,0.001',
+  'USDJPY3,Double,SYMBOL_TRADE_TICK_VALUE,100.0',
+  'USDJPY3,Double,SYMBOL_TRADE_CONTRACT_SIZE,100000',
+  'USDJPY3,String,SYMBOL_CURRENCY_BASE,USD',
+  'USDJPY3,String,SYMBOL_CURRENCY_PROFIT,JPY',
+  'USDJPY3,String,SYMBOL_CURRENCY_MARGIN,USD',
+  'USDJPY3,String,SYMBOL_CATEGORY,Currency',
+].join('\n');
+
+// USDJPY de 2 dígitos: 1 pip = 1 tick (SYMBOL_DIGITS=2).
+const USDJPY2_CSV = [
+  'Symbol,Type,Property,Value',
+  'USDJPY2,Integer,SYMBOL_DIGITS,2',
+  'USDJPY2,Integer,SYMBOL_SPREAD,8',
+  'USDJPY2,Integer,SYMBOL_SWAP_MODE,1',
+  'USDJPY2,Double,SYMBOL_POINT,0.01',
+  'USDJPY2,Double,SYMBOL_TRADE_TICK_SIZE,0.01',
+  'USDJPY2,Double,SYMBOL_TRADE_TICK_VALUE,100.0',
+  'USDJPY2,Double,SYMBOL_TRADE_CONTRACT_SIZE,100000',
+  'USDJPY2,String,SYMBOL_CURRENCY_BASE,USD',
+  'USDJPY2,String,SYMBOL_CURRENCY_PROFIT,JPY',
+  'USDJPY2,String,SYMBOL_CURRENCY_MARGIN,USD',
+  'USDJPY2,String,SYMBOL_CATEGORY,Currency',
+].join('\n');
+
 console.log('═══ parseCsv() ═══');
 
 t('parsea CSV de XAUUSDm → 1 símbolo', () => {
@@ -247,6 +294,28 @@ t('XAUUSDm → spread 260 puntos → 260 pips (metales)', () => {
 t('EURUSD → spread 10 puntos → 1 pip (divisas)', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
   assert.equal(r.defaultSpreadPips, '1');
+});
+t('EURUSD 4 dígitos → 1 pip = 1 tick, spread 10 puntos → 10 pips', () => {
+  const r = mapSymbolToSqx('EURUSD4', rowToData(EURUSD4_CSV, 'EURUSD4'));
+  assert.equal(r.pipTickSize, '0.0001');
+  assert.equal(r.pipTickStep, '0.0001');
+  assert.equal(r.defaultSpreadPips, '10');
+});
+t('USDJPY 3 dígitos → 1 pip = 10 ticks, spread 8 puntos → 0.8 pips', () => {
+  const r = mapSymbolToSqx('USDJPY3', rowToData(USDJPY3_CSV, 'USDJPY3'));
+  assert.equal(r.pipTickSize, '0.01');
+  assert.equal(r.pipTickStep, '0.001');
+  assert.equal(r.defaultSpreadPips, '0.8');
+});
+t('USDJPY 2 dígitos → 1 pip = 1 tick, spread 8 puntos → 8 pips', () => {
+  const r = mapSymbolToSqx('USDJPY2', rowToData(USDJPY2_CSV, 'USDJPY2'));
+  assert.equal(r.pipTickSize, '0.01');
+  assert.equal(r.pipTickStep, '0.01');
+  assert.equal(r.defaultSpreadPips, '8');
+});
+t('USDJPY 3 dígitos → point value 100000 JPY → 972 USD (ejemplo staff SQX)', () => {
+  const r = mapSymbolToSqx('USDJPY3', rowToData(USDJPY3_CSV, 'USDJPY3'), { fxRates: { JPY: 0.00972 } });
+  assert.equal(r.pointValueUSD, '972');
 });
 t('defaultSlippagePips fijo en 0', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
@@ -380,6 +449,34 @@ t('swap mode 6 (INTEREST_CURRENT) → type percentage', () => {
   const csv = EURUSD_CSV.replace('EURUSD,Integer,SYMBOL_SWAP_MODE,1', 'EURUSD,Integer,SYMBOL_SWAP_MODE,6');
   const r = mapSymbolToSqx('EURUSD', rowToData(csv, 'EURUSD'));
   assert.equal(r.swapType, 'percentage');
+});
+
+console.log('\n═══ notas de cálculo (UI) ═══');
+
+t('XAUUSDm → nota del spread muestra la división (260 pts ÷ 1 t/pip)', () => {
+  const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
+  assert.equal(r.note.defaultSpreadPips, '260 pts ÷ 1 t/pip');
+  assert.equal(r.note.minDistance, '0 pts ÷ 1 t/pip');
+});
+t('EURUSD → nota del spread muestra la división por 10 t/pip', () => {
+  const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
+  assert.equal(r.note.defaultSpreadPips, '10 pts ÷ 10 t/pip');
+});
+t('EURUSD 4 dígitos → nota del spread divide por 1 t/pip', () => {
+  const r = mapSymbolToSqx('EURUSD4', rowToData(EURUSD4_CSV, 'EURUSD4'));
+  assert.equal(r.note.defaultSpreadPips, '10 pts ÷ 1 t/pip');
+});
+t('EURGBP → nota del point value muestra contractSize GBP→USD', () => {
+  const r = mapSymbolToSqx('EURGBP', rowToData(EURGBP_CSV, 'EURGBP'), { fxRates: { GBP: 1.27 } });
+  assert.equal(r.note.pointValueUSD, 'contractSize 100000 GBP→USD');
+});
+t('US500 → nota del point value muestra tickValue/tickSize', () => {
+  const r = mapSymbolToSqx('US500', rowToData(US500_CSV, 'US500'));
+  assert.equal(r.note.pointValueUSD, 'tickValue/tickSize 0.1 ÷ 0.01');
+});
+t('EURUSD swap en puntos → nota muestra pts × point', () => {
+  const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
+  assert.equal(r.note.swapLongUSD, '-7.5 pts × point');
 });
 t('no incluye commissionType (queda vacío en SQX)', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));

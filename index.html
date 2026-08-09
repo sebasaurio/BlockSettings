@@ -881,6 +881,7 @@
                   :value="row.values[s]"
                   :title="'Click para copiar: ' + row.values[s]"
                   @focus="e=>e.target.select()" />
+                <div v-if="row.notes && row.notes[s]" class="bsg-sqspec-calc">{{ row.notes[s] }}</div>
               </td>
               <td class="bsg-sqspec-copy">
                 <button class="bsg-preset-btn" @click="sqxCopyRow(row)" title="Copiar fila como TSV">📋</button>
@@ -2643,13 +2644,15 @@ function useSqxSpecs(ui) {
     if (!symbols.length) return [];
     return mapper.SQX_FIELDS.map((f) => {
       const values = {};
+      const notes = {};
       for (const s of symbols) {
         const v = bySym[s][f.key];
         values[s] = f.key === 'rolloutHour'
           ? (sqxRolloutEdits[s] || v)
           : v;
+        notes[s] = (bySym[s].note && bySym[s].note[f.key]) || '';
       }
-      return { key: f.key, label: f.label, desc: f.desc || '', editable: f.key === 'rolloutHour', values };
+      return { key: f.key, label: f.label, desc: f.desc || '', editable: f.key === 'rolloutHour', values, notes };
     });
   });
 
