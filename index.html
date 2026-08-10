@@ -11,6 +11,16 @@
 <!-- F5: mapeo MT5 → formulario SQX "Add Instrument". Fuente: data/sqx-mapper.js -->
 <script src="./data/sqx-mapper.js"></script>
 <link rel="stylesheet" href="bsg-styles.css">
+<script>
+  // F1.6: aplica el tema guardado antes de que Vue monte (evita flash).
+  try {
+    var __bsgTheme = localStorage.getItem('bsg.theme.v1');
+    if (!__bsgTheme && window.matchMedia('(prefers-color-scheme: dark)').matches) __bsgTheme = 'dark';
+    if (__bsgTheme === 'dark' || __bsgTheme === 'light') {
+      document.documentElement.setAttribute('data-theme', __bsgTheme);
+    }
+  } catch (e) {}
+</script>
 </head>
 <body>
 
@@ -36,17 +46,21 @@
     <!-- Símbolo -->
     <div class="bsg-card">
       <div class="bsg-card-title">📌 Selecciona el símbolo</div>
-      <div class="bsg-cat-tabs" role="tablist">
+      <div class="bsg-cat-tabs" role="tablist" aria-label="Categorías de símbolos"
+        @keydown="onCatTabsKeydown($event)">
         <button v-for="cat in categoryKeys" :key="cat"
           class="bsg-cat-tab" :class="{active: activeCat===cat}"
           @click="activeCat=cat"
           :aria-label="'Categoría ' + cat"
           :aria-selected="activeCat===cat"
+          :aria-controls="'bsg-sym-panel'"
+          :tabindex="activeCat===cat ? 0 : -1"
           role="tab">{{ cat }}</button>
       </div>
       <input class="bsg-search" v-model="symSearch" type="search"
         placeholder="🔍 Filtrar símbolos..." aria-label="Filtrar símbolos" />
       <div class="bsg-sym-grid bsg-scroll-shadow"
+        id="bsg-sym-panel" role="tabpanel" aria-label="Lista de símbolos"
         ref="symGridRef" @scroll="updateScrollShadow">
         <template v-if="filteredSymbols.length">
           <button v-for="item in filteredSymbols" :key="item.sym"
@@ -272,6 +286,19 @@
   <!-- ── RIGHT: RESULTADOS ── -->
   <div style="display:flex;flex-direction:column;gap:16px">
 
+    <!-- F6.1: Tabs de sección de resultados -->
+    <div class="bsg-results-tabs" role="tablist" aria-label="Secciones de resultados">
+      <button v-for="tab in resultsTabs" :key="tab.key"
+        class="bsg-results-tab" :class="{active: resultsTab===tab.key}"
+        role="tab" :aria-selected="resultsTab===tab.key"
+        :tabindex="resultsTab===tab.key ? 0 : -1"
+        @click="resultsTab=tab.key"
+        @keydown="onResultsTabKeydown($event, tab.key)">{{ tab.label }}</button>
+    </div>
+
+    <!-- RESUMEN (vacío / cargando / resumen) -->
+    <template v-if="resultsTab==='resumen'">
+
     <!-- Estado vacío -->
     <div v-if="state==='idle'" class="bsg-card">
       <div class="bsg-state-box">
@@ -376,7 +403,6 @@
           <strong>{{ whatBlock.interpretation }}</strong> ({{ whatBlock.calibrationPct }}% vs H1 base).
         </div>
       </div>
-
       <div class="bsg-card" style="padding:0;overflow:hidden">
         <div style="padding:16px 20px 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
           <div class="bsg-card-title" style="margin-bottom:0">📊 Rangos calibrados</div>
@@ -532,7 +558,12 @@
           <strong>—</strong> = sentinel SQX (-1000001 a -1000004) que significa "usar rango por defecto del bloque".
         </div>
       </div>
+      </template><!-- /ready -->
 
+    </template><!-- /resumen -->
+
+      <!-- SL/TP -->
+      <template v-else-if="resultsTab==='sltp'">
       <!-- 🎯 Panel de referencia SL/TP (F4.1: no parchea el .sqb) -->
       <div class="bsg-card">
         <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
@@ -664,7 +695,10 @@
           El perfil ⭐ Recomendado usa ATR 14–21 con R:R ≈ 2.3. Este panel es solo de referencia: no modifica el .sqb descargado.
         </div>
       </div>
+      </template><!-- /sltp -->
 
+      <!-- XML -->
+      <template v-else-if="resultsTab==='xml'">
       <!-- F1.3: Vista previa del XML que SQX va a recibir -->
       <div class="bsg-card bsg-preview-card">
         <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer"
@@ -716,10 +750,10 @@
           </div>
         </div>
       </div>
+      </template><!-- /xml -->
 
-    </template>
-
-    <!-- ── HISTORIAL DE CALIBRACIONES ── -->
+    <!-- HISTORIAL -->
+    <template v-else-if="resultsTab==='historial'">
     <div v-if="calibrationHistory.length" class="bsg-card bsg-history-card">
       <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between">
         <span>📜 Historial <span class="bsg-history-count">({{ calibrationHistory.length }})</span></span>
@@ -749,7 +783,16 @@
         </li>
       </ul>
     </div>
+      <div v-else class="bsg-card">
+        <div class="bsg-state-box">
+          <div class="bsg-state-icon">📜</div>
+          <div class="bsg-state-msg">Aún no hay calibraciones en el historial. Pulsa <strong>Calcular Rangos</strong> para generar la primera.</div>
+        </div>
+      </div>
+    </template><!-- /historial -->
 
+    <!-- PRESETS -->
+    <template v-else-if="resultsTab==='presets'">
     <!-- F1.2: PRESETS NOMBRADOS -->
     <div class="bsg-card">
       <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between">
@@ -795,7 +838,10 @@
         Aún no tienes presets. Configura símbolo+TF+modo y pulsa <strong>💾 Guardar</strong>.
       </div>
     </div>
+    </template><!-- /presets -->
 
+    <!-- SQX -->
+    <template v-else-if="resultsTab==='sqx'">
     <!-- F5: Symbol Specifications → SQX -->
     <div class="bsg-card bsg-sqspec">
       <div class="bsg-card-title">🧬 Symbol Specifications → SQX</div>
@@ -964,6 +1010,7 @@
           :value="sqxInstrumentsXml" rows="14" spellcheck="false"></textarea>
       </div>
     </div>
+    </template><!-- /sqx -->
 
   </div><!-- /right -->
 
@@ -1825,12 +1872,19 @@ function validatePatchedString(xmlString, patches) {
 
 function useTheme() {
   const { ref } = Vue;
-  const theme = ref('light');
-  function toggleTheme() {
-    theme.value = theme.value === 'light' ? 'dark' : 'light';
+  const THEME_KEY = 'bsg.theme.v1';
+  // Toma el valor que ya dejó el script del <head> (guardado o prefers-color-scheme).
+  const current = document.documentElement.getAttribute('data-theme');
+  const theme = ref(current === 'dark' || current === 'light' ? current : 'light');
+  function applyTheme() {
     document.documentElement.setAttribute('data-theme', theme.value);
   }
-  return { theme, toggleTheme };
+  function toggleTheme() {
+    theme.value = theme.value === 'light' ? 'dark' : 'light';
+    applyTheme();
+    try { localStorage.setItem(THEME_KEY, theme.value); } catch(_) {}
+  }
+  return { theme, toggleTheme, applyTheme };
 }
 
 function useConfig() {
@@ -1868,6 +1922,22 @@ function useConfig() {
       item.sym.toLowerCase().includes(q) ||
       item.name.toLowerCase().includes(q));
   });
+
+  // F1.6: patrón ARIA tabs — flechas ←/→/↑/↓, Home/End.
+  function onCatTabsKeydown(e) {
+    const keys = categoryKeys.value;
+    const cur = keys.indexOf(activeCat.value);
+    let next = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % keys.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + keys.length) % keys.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = keys.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    activeCat.value = keys[next];
+    const btns = e.currentTarget.querySelectorAll('[role="tab"]');
+    if (btns[next]) btns[next].focus();
+  }
 
   // F1.1: persistir símbolos personalizados
   const CUSTOM_KEY = 'bsg.customSyms.v1';
@@ -1948,7 +2018,7 @@ function useConfig() {
     activeCat, selectedSym, tfLabel, histInterval, histRange, symSearch, symGridRef,
     categoryKeys, tfMins, filteredSymbols,
     customSymbols, addCustomSymbol, removeCustomSymbol, loadCustomSymbols,
-    saveConfig, loadConfig,
+    saveConfig, loadConfig, onCatTabsKeydown,
   };
 }
 
@@ -3172,6 +3242,57 @@ function friendlyError(e, action) {
   return raw;
 }
 
+function openFormModal(fields, opts = {}) {
+  // Modal <dialog> de formulario. fields: [{ key, label, value, placeholder, required }].
+  // Resuelve { key: valor } o null si se cancela.
+  return new Promise((resolve) => {
+    const existing = document.getElementById('__bsgFormModal');
+    if (existing) existing.remove();
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const dlg = document.createElement('dialog');
+    dlg.id = '__bsgFormModal';
+    dlg.className = 'bsg-dialog';
+    dlg.innerHTML = `
+      <h3 class="bsg-dialog-title">${esc(opts.title || '')}</h3>
+      <form class="bsg-dialog-form" novalidate>
+        ${fields.map(f => `
+          <label class="bsg-dialog-field">
+            <span>${esc(f.label)}${f.required ? ' <em>*</em>' : ''}</span>
+            <input type="text" name="${esc(f.key)}" value="${esc(f.value ?? '')}"
+              placeholder="${esc(f.placeholder ?? '')}" ${f.required ? 'required' : ''} />
+          </label>`).join('')}
+        <div class="bsg-dialog-actions">
+          <button type="button" class="bsg-dialog-cancel">Cancelar</button>
+          <button type="submit" class="bsg-dialog-confirm">${esc(opts.confirmLabel || 'Aceptar')}</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    const form = dlg.querySelector('form');
+    const cancel = dlg.querySelector('.bsg-dialog-cancel');
+    const inputs = [...dlg.querySelectorAll('input')];
+    const cleanup = () => { try { dlg.close(); } catch(_){} dlg.remove(); };
+    cancel.addEventListener('click', () => { cleanup(); resolve(null); });
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); cleanup(); resolve(null); });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const values = {};
+      let firstInvalid = null;
+      for (const inp of inputs) {
+        const v = inp.value.trim();
+        if (inp.required && !v) { if (!firstInvalid) firstInvalid = inp; continue; }
+        values[inp.name] = v;
+      }
+      if (firstInvalid) { firstInvalid.focus(); return; }
+      cleanup();
+      resolve(values);
+    });
+    dlg.showModal();
+    const first = inputs[0];
+    if (first) { first.focus(); first.select(); }
+  });
+}
+
 function openZipPicker() {
   // Modal <dialog> con un <input type="file">. Devuelve Promise<ArrayBuffer>
   // o lanza si el usuario cancela.
@@ -3304,6 +3425,39 @@ function bsgInit() {
       const presets  = usePresets(cfg, cal, asset, table);   // F1.2
       const preview  = usePreview(asset, overrides);          // F1.3+F1.4
       const sqspec   = useSqxSpecs(ui);                       // F5
+
+      // ── Tabs de sección de resultados (F6.1) ─────────────────────────
+      const resultsTab = Vue.ref('resumen');
+      const resultsTabs = Vue.computed(() => {
+        const ready = asset.state.value === 'ready' || asset.state.value === 'generating';
+        const tabs = [{ key: 'resumen', label: '📋 Resumen' }];
+        if (ready) {
+          tabs.push({ key: 'sltp', label: '🎯 SL/TP' });
+          tabs.push({ key: 'xml', label: '🔍 XML' });
+        }
+        tabs.push({ key: 'historial', label: '📜 Historial' });
+        tabs.push({ key: 'presets', label: '📚 Presets' });
+        tabs.push({ key: 'sqx', label: '🧬 SQX' });
+        return tabs;
+      });
+      function onResultsTabKeydown(e, key) {
+        const tabs = resultsTabs.value;
+        const cur = tabs.findIndex(t => t.key === key);
+        let next = null;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = tabs.length - 1;
+        if (next === null) return;
+        e.preventDefault();
+        resultsTab.value = tabs[next].key;
+        const btns = e.currentTarget.parentElement.querySelectorAll('.bsg-results-tab');
+        if (btns[next]) btns[next].focus();
+      }
+      // Al recalcular (loading) o fallar (error) volver al tab de resumen
+      Vue.watch(() => asset.state.value, (p) => {
+        if (p === 'loading' || p === 'error') resultsTab.value = 'resumen';
+      });
 
       // ── Panel de referencia SL/TP (F4.1: no parchea el .sqb) ──────────
       const sltpProfile = Vue.ref('recommended');
@@ -3500,10 +3654,12 @@ function bsgInit() {
       // F1.2: handlers de presets
       async function onSavePreset() {
         const defaultName = `${cfg.selectedSym.value?.sym || 'sym'}_${cfg.tfLabel.value}_${cal.strategyMode.value}`;
-        const name = prompt('Nombre del preset:', defaultName);
-        if (name === null) return;
-        const desc = prompt('Descripción (opcional):', '') || '';
-        const res = presets.addPreset({ name, desc });
+        const vals = await openFormModal([
+          { key: 'name', label: 'Nombre', value: defaultName, required: true },
+          { key: 'desc', label: 'Descripción (opcional)', value: '' },
+        ], { title: 'Guardar preset', confirmLabel: 'Guardar' });
+        if (!vals) return;
+        const res = presets.addPreset({ name: vals.name, desc: vals.desc || '' });
         if (res.ok) ui.toast(`Preset <strong>${res.entry.name}</strong> guardado`, 'success', '📚 Preset');
         else ui.toast(res.error, 'error', '📚 Preset');
       }
@@ -3512,12 +3668,14 @@ function bsgInit() {
         if (res.ok) ui.toast('Preset restaurado — recalibrando…', 'info', '📚 Preset');
         else ui.toast(res.error || 'No se pudo restaurar', 'error', '📚 Preset');
       }
-      function onRenamePreset(id) {
+      async function onRenamePreset(id) {
         const p = presets.presets.value.find(x => x.id === id);
         if (!p) return;
-        const newName = prompt('Nuevo nombre:', p.name);
-        if (newName === null) return;
-        const res = presets.renamePreset(id, newName);
+        const vals = await openFormModal([
+          { key: 'name', label: 'Nombre', value: p.name, required: true },
+        ], { title: 'Renombrar preset', confirmLabel: 'Renombrar' });
+        if (!vals) return;
+        const res = presets.renamePreset(id, vals.name);
         if (!res.ok) ui.toast(res.error || 'No se pudo renombrar', 'error', '📚 Preset');
       }
       function onDuplicatePreset(id) {
@@ -3555,10 +3713,7 @@ function bsgInit() {
       }
 
       onMounted(() => {
-        if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-          theme.theme.value = 'dark';
-          document.documentElement.setAttribute('data-theme', 'dark');
-        }
+        theme.applyTheme();
         history.calibrationHistory.value = history.loadHistory();
         const restored = cfg.loadConfig();
         cfg.loadCustomSymbols();   // F1.1
@@ -3575,13 +3730,17 @@ function bsgInit() {
         // theme
         theme: theme.theme,
         toggleTheme: theme.toggleTheme,
+        applyTheme: theme.applyTheme,
         // config
         activeCat: cfg.activeCat, selectedSym: cfg.selectedSym,
         tfLabel: cfg.tfLabel, histInterval: cfg.histInterval, histRange: cfg.histRange,
         symSearch: cfg.symSearch, symGridRef: cfg.symGridRef,
         categoryKeys: cfg.categoryKeys, tfMins: cfg.tfMins, filteredSymbols: cfg.filteredSymbols,
+        onCatTabsKeydown: cfg.onCatTabsKeydown,
         customSymbols: cfg.customSymbols, addCustomSymbol: cfg.addCustomSymbol,
         removeCustomSymbol: cfg.removeCustomSymbol,
+        // results tabs (F6.1)
+        resultsTab, resultsTabs, onResultsTabKeydown,
         // calibration
         strategyMode: cal.strategyMode, activeKit: cal.activeKit,
         strategyModeList: cal.strategyModeList, kitList: cal.kitList,
