@@ -79,9 +79,20 @@ server.listen(PORT, async () => {
       if (!texts[0].includes('XAUUSDm') || !texts[1].includes('EURUSD') || !texts[2].includes('EURGBP')) throw new Error(texts.join(','));
     });
 
-    await t('tabla tiene 17 filas de campos SQX', async () => {
+    await t('tabla tiene 18 filas de campos SQX', async () => {
       const rows = await page.locator('.bsg-sqspec-table tbody tr').count();
-      if (rows !== 17) throw new Error('expected 17 rows, got ' + rows);
+      if (rows !== 18) throw new Error('expected 18 rows, got ' + rows);
+    });
+
+    await t('columna "Campo SQX" es sticky (position:sticky, left:0)', async () => {
+      const head = await page.locator('.bsg-sqspec-table th.bsg-sqspec-fld').evaluate((el) => ({
+        pos: getComputedStyle(el).position, left: getComputedStyle(el).left,
+      }));
+      if (head.pos !== 'sticky' || head.left !== '0px') throw new Error(JSON.stringify(head));
+      const body = await page.locator('.bsg-sqspec-table td.bsg-sqspec-fld').first().evaluate((el) => ({
+        pos: getComputedStyle(el).position, left: getComputedStyle(el).left,
+      }));
+      if (body.pos !== 'sticky' || body.left !== '0px') throw new Error(JSON.stringify(body));
     });
 
     await t('instrument XAUUSDm → XAUUSD (sufijo limpiado)', async () => {
@@ -90,10 +101,10 @@ server.listen(PORT, async () => {
       if (v !== 'XAUUSD') throw new Error('got ' + v);
     });
 
-    await t('swap long XAUUSDm = -52.38 $/día', async () => {
-      const swapRow = page.locator('.bsg-sqspec-table tbody tr', { hasText: 'Swap Long ($/day)' });
+    await t('swap long XAUUSDm = -523.8 pts', async () => {
+      const swapRow = page.locator('.bsg-sqspec-table tbody tr', { has: page.locator('.bsg-sqspec-fld-label:has-text("Swap Long")') });
       const v = await swapRow.locator('input').nth(0).inputValue();
-      if (v !== '-52.38') throw new Error('got ' + v);
+      if (v !== '-523.8') throw new Error('got ' + v);
     });
 
     await t('pip/tick size EURUSD = 0.0001', async () => {
@@ -115,7 +126,7 @@ server.listen(PORT, async () => {
     });
     await t('toggle "Convertir a USD" existe', async () => {
       const toggles = await page.locator('.bsg-sqspec-toggle input[type=checkbox]').count();
-      if (toggles !== 2) throw new Error('esperaba 2 toggles, hay ' + toggles);
+      if (toggles < 2) throw new Error('esperaba al menos 2 toggles, hay ' + toggles);
     });
 
     // Si Yahoo respondió, el point value ya está convertido; si no, se entra manual.
@@ -162,10 +173,37 @@ server.listen(PORT, async () => {
       if (v !== '23:00') throw new Error('default != 23:00, got ' + v);
     });
 
+    await t('default spread y slippage son editables (input type=number)', async () => {
+      const spreadRow = page.locator('.bsg-sqspec-table tbody tr', { hasText: 'Default spread *pips' });
+      const slipRow = page.locator('.bsg-sqspec-table tbody tr', { hasText: 'Default slippage *pips' });
+      const sType = await spreadRow.locator('input').first().getAttribute('type');
+      const lType = await slipRow.locator('input').first().getAttribute('type');
+      if (sType !== 'number' || lType !== 'number') throw new Error(`types spread=${sType} slip=${lType}`);
+    });
+
+    await t('editar default spread de XAUUSDm → se refleja en el XML', async () => {
+      const spreadRow = page.locator('.bsg-sqspec-table tbody tr', { hasText: 'Default spread *pips' });
+      const input = spreadRow.locator('input').nth(0);
+      const before = await input.inputValue();
+      if (before !== '260') throw new Error('spread XAU antes != 260, got ' + before);
+      await input.fill('30');
+      await input.dispatchEvent('change');
+      await page.waitForTimeout(150);
+      if (!(await page.locator('.bsg-sqspec-preview').count())) {
+        await page.locator('.bsg-sqspec-broker .bsg-preset-btn', { hasText: 'Ver XML' }).click();
+      }
+      const val = await page.locator('.bsg-sqspec-preview').inputValue();
+      if (!val.includes('defaultSpread="30.0"')) throw new Error('XML no refleja defaultSpread 30.0');
+      await input.fill(before);
+      await input.dispatchEvent('change');
+      await page.waitForTimeout(150);
+      await page.locator('.bsg-sqspec-broker .bsg-preset-btn', { hasText: 'Ocultar XML' }).click();
+    });
+
     const cleanToggle = page.locator('.bsg-sqspec-toggle input[type=checkbox]').first();
     await t('existen los toggles de opciones (clean suffix + FX)', async () => {
       const n = await page.locator('.bsg-sqspec-toggle input[type=checkbox]').count();
-      if (n !== 2) throw new Error('esperaba 2 toggles, count=' + n);
+      if (n < 2) throw new Error('esperaba al menos 2 toggles, count=' + n);
     });
     await cleanToggle.uncheck();
     await page.waitForTimeout(100);
@@ -177,9 +215,50 @@ server.listen(PORT, async () => {
 
     await t('cada fila muestra su descripción bajo el label', async () => {
       const n = await page.locator('.bsg-sqspec-fld-desc').count();
-      if (n !== 17) throw new Error('expected 17 descs, got ' + n);
+      if (n !== 18) throw new Error('expected 18 descs, got ' + n);
       const first = await page.locator('.bsg-sqspec-fld-desc').first().textContent();
       if (!first || !first.trim()) throw new Error('desc vacío');
+    });
+
+    // ── Broker profile: selección de símbolos y XML ────────────────────────
+    await t('selector de símbolos del XML: 3 checkboxes', async () => {
+      const labels = await page.locator('.bsg-sqspec-symsel-item span').allTextContents();
+      if (labels.length !== 3) throw new Error('esperaba 3 símbolos, hay ' + labels.join(','));
+    });
+
+    await t('preview del XML incluye los 3 instrumentos', async () => {
+      await page.locator('.bsg-sqspec-broker .bsg-preset-btn', { hasText: 'Ver XML' }).click();
+      await page.waitForTimeout(100);
+      const val = await page.locator('.bsg-sqspec-preview').inputValue();
+      const n = (val.match(/<InstrumentInfo/g) || []).length;
+      if (n !== 3) throw new Error('esperaba 3 InstrumentInfo, hay ' + n);
+    });
+
+    await t('desmarcar EURGBP → el preview solo muestra 2 instrumentos', async () => {
+      await page.locator('.bsg-sqspec-symsel-item', { hasText: 'EURGBP' }).locator('input').uncheck();
+      await page.waitForTimeout(100);
+      const val = await page.locator('.bsg-sqspec-preview').inputValue();
+      const n = (val.match(/<InstrumentInfo/g) || []).length;
+      if (n !== 2) throw new Error('esperaba 2 InstrumentInfo, hay ' + n);
+      if (val.includes('EURGBP_exness')) throw new Error('EURGBP sigue en el XML');
+      if (!val.includes('XAUUSDm_exness') || !val.includes('EURUSD_exness')) throw new Error('faltan símbolos en el XML');
+    });
+
+    await t('botón "Todos" restaura la selección completa', async () => {
+      await page.locator('.bsg-sqspec-broker .bsg-preset-btn', { hasText: 'Todos' }).click();
+      await page.waitForTimeout(100);
+      const val = await page.locator('.bsg-sqspec-preview').inputValue();
+      const n = (val.match(/<InstrumentInfo/g) || []).length;
+      if (n !== 3) throw new Error('esperaba 3 InstrumentInfo, hay ' + n);
+    });
+
+    await t('botón "Ninguno" → preview sin instrumentos, luego "Todos"', async () => {
+      await page.locator('.bsg-sqspec-broker .bsg-preset-btn', { hasText: 'Ninguno' }).click();
+      await page.waitForTimeout(100);
+      const val = await page.locator('.bsg-sqspec-preview').inputValue();
+      const n = (val.match(/<InstrumentInfo/g) || []).length;
+      if (n !== 0) throw new Error('esperaba 0 InstrumentInfo, hay ' + n);
+      await page.locator('.bsg-sqspec-broker .bsg-preset-btn', { hasText: 'Todos' }).click();
     });
 
     await t('sin errores JS en consola', () => {

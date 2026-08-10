@@ -537,6 +537,12 @@ table.bsg-ranges th.bsg-sqspec-sym{
   font-size:11px;font-weight:800;text-transform:none;letter-spacing:0;
   color:var(--primary);white-space:nowrap;text-align:center}
 .bsg-sqspec-fld{white-space:nowrap;font-size:11px}
+/* Columna "Campo SQX" fija al hacer scroll horizontal */
+.bsg-sqspec-table th.bsg-sqspec-fld,
+.bsg-sqspec-table td.bsg-sqspec-fld{position:sticky;left:0;z-index:1;
+  background:var(--surface);box-shadow:1px 0 0 var(--border)}
+.bsg-sqspec-table th.bsg-sqspec-fld{background:var(--surface2);z-index:2}
+table.bsg-ranges tr:hover td.bsg-sqspec-fld{background:var(--surface)}
 .bsg-sqspec-fld-label{white-space:nowrap}
 .bsg-sqspec-fld-desc{font-size:9px;font-weight:400;color:var(--muted);line-height:1.4;
   white-space:normal;min-width:180px;max-width:260px;margin-top:2px}
@@ -560,5 +566,23 @@ table.bsg-ranges .bsg-sqspec-copy{width:34px;text-align:center;border-bottom:1px
 .bsg-sqspec-copy .bsg-preset-btn{margin:0;padding:2px 6px;font-size:11px}
 .bsg-sqspec-empty{font-size:11px;color:var(--muted);text-align:center;
   padding:18px 10px;font-style:italic}
+.bsg-sqspec-broker{margin:14px 0 4px;padding:10px 12px;border:1px solid var(--border);
+  border-radius:8px;background:var(--surface2)}
+.bsg-sqspec-fx-hint{font-size:10px;font-weight:400;color:var(--muted)}
+.bsg-sqspec-broker-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:8px 12px;margin-bottom:8px}
+.bsg-sqspec-broker-item{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--label)}
+.bsg-sqspec-broker-item .bsg-sqspec-toggle{font-size:11px}
+.bsg-sqspec-symsel{margin-bottom:10px;padding:8px 10px;border:1px dashed var(--border);
+  border-radius:8px}
+.bsg-sqspec-symsel .bsg-sqspec-fx-head{margin-bottom:6px}
+.bsg-sqspec-symsel .bsg-preset-btn{margin:0 0 0 6px;padding:2px 8px;font-size:11px}
+.bsg-sqspec-symsel-list{display:flex;flex-wrap:wrap;gap:4px 12px;max-height:84px;overflow:auto}
+.bsg-sqspec-symsel-item{display:inline-flex;align-items:center;gap:4px;font-size:11px;
+  color:var(--label);cursor:pointer;white-space:nowrap}
+.bsg-sqspec-preview{width:100%;box-sizing:border-box;margin-top:4px;padding:8px 10px;
+  border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;line-height:1.5;
+  white-space:pre;overflow:auto;resize:vertical}
 [data-theme="dark"] .bsg-sqspec-drop-hint{color:var(--muted)}
 

@@ -4,7 +4,7 @@
 // Estos tests cubren el mapeo MT5 → formulario "Add Instrument" de SQX.
 
 import { strict as assert } from 'node:assert';
-import { parseCsv, cleanInstrument, mapSymbolToSqx, mapDataType, convertToUSD, SQX_FIELDS } from '../data/sqx-mapper.mjs';
+import { parseCsv, cleanInstrument, mapSymbolToSqx, mapDataType, convertToUSD, fmtJavaDouble, buildInstrumentsXml, DATATYPE_XML_INT, SQX_FIELDS } from '../data/sqx-mapper.mjs';
 
 let ok = 0, fail = 0;
 function t(name, fn) {
@@ -269,7 +269,7 @@ t('EURUSD → dataType = Forex', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
   assert.equal(r.dataType, 'Forex');
 });
-t('XAUUSDm → pip/tick size 0.001 (metales: 1 pip = 1 tick)', () => {
+t('XAUUSDm → pip/tick size 0.001 (no-forex: 1 pip = 1 tick)', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
   assert.equal(r.pipTickSize, '0.001');
   assert.equal(r.pipTickStep, '0.001');
@@ -287,7 +287,7 @@ t('EURUSD → point value $ = 100000', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
   assert.equal(r.pointValueUSD, '100000');
 });
-t('XAUUSDm → spread 260 puntos → 260 pips (metales)', () => {
+t('XAUUSDm → spread 260 puntos → 260 pips (no-forex: 1 t/pip)', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
   assert.equal(r.defaultSpreadPips, '260');
 });
@@ -313,6 +313,62 @@ t('USDJPY 2 dígitos → 1 pip = 1 tick, spread 8 puntos → 8 pips', () => {
   assert.equal(r.pipTickStep, '0.01');
   assert.equal(r.defaultSpreadPips, '8');
 });
+t('US100 (índice, 2 dígitos) → 1 pip = 1 tick (0.01/0.01)', () => {
+  const csv = US500_CSV
+    .replace('Symbol,Type,Property,Value', 'Symbol,Type,Property,Value\nUS500,Integer,SYMBOL_DIGITS,2')
+    .replace(/US500/g, 'US100');
+  const r = mapSymbolToSqx('US100', rowToData(csv, 'US100'));
+  assert.equal(r.dataType, 'Indices');
+  assert.equal(r.pipTickSize, '0.01');
+  assert.equal(r.pipTickStep, '0.01');
+});
+t('índice sin SYMBOL_DIGITS → se deja en 1 tick/pip', () => {
+  const r = mapSymbolToSqx('US500', rowToData(US500_CSV, 'US500'));
+  assert.equal(r.pipTickSize, '0.01');
+  assert.equal(r.pipTickStep, '0.01');
+});
+t('US30m (índice, 1 dígito) → 1 pip = 1 tick (0.1/0.1, como SQXInfoScript)', () => {
+  const csv = US500_CSV
+    .replace('Symbol,Type,Property,Value', 'Symbol,Type,Property,Value\nUS500,Integer,SYMBOL_DIGITS,1')
+    .replace('US500,Double,SYMBOL_POINT,0.01', 'US500,Double,SYMBOL_POINT,0.1')
+    .replace('US500,Double,SYMBOL_TRADE_TICK_SIZE,0.01', 'US500,Double,SYMBOL_TRADE_TICK_SIZE,0.1')
+    .replace('US500,Double,SYMBOL_TRADE_TICK_VALUE,0.1', 'US500,Double,SYMBOL_TRADE_TICK_VALUE,1.0')
+    .replace(/US500/g, 'US30m');
+  const r = mapSymbolToSqx('US30m', rowToData(csv, 'US30m'));
+  assert.equal(r.dataType, 'Indices');
+  assert.equal(r.pipTickSize, '0.1');
+  assert.equal(r.pipTickStep, '0.1');
+});
+// CSV con los campos SQX_* que ya calcula el script MT5 (SQXInfoScript):
+// el bróker declara pip 0.1 con 10 ticks en 2 dígitos (p. ej. US100 Exness).
+const US100_SQX_CSV = US500_CSV
+  .replace('Symbol,Type,Property,Value',
+    'Symbol,Type,Property,Value\n' +
+    'US500,Integer,SYMBOL_DIGITS,2\n' +
+    'US500,Integer,SQX_DIGITS,2\n' +
+    'US500,Double,SQX_TICK_STEP,0.01\n' +
+    'US500,Integer,SQX_TICKS_PER_PIP,10\n' +
+    'US500,Double,SQX_PIP_SIZE,0.1')
+  .replace(/US500/g, 'US100');
+t('campos SQX_* del script MT5 → fuente de verdad (US100: 0.1/0.01, 10 t/pip)', () => {
+  const r = mapSymbolToSqx('US100', rowToData(US100_SQX_CSV, 'US100'));
+  assert.equal(r.dataType, 'Indices');
+  assert.equal(r.pipTickSize, '0.1');
+  assert.equal(r.pipTickStep, '0.01');
+  assert.equal(r.decimals, '2');
+  assert.equal(r.note.pipTickSize, 'tickSize 0.01 × 10');
+});
+t('XAU 2 dígitos (Dukascopy) → 1 pip = 1 tick, spread 60 → 60 pips', () => {
+  const csv = XAUUSD_CSV
+    .replace('XAUUSDm,Integer,SYMBOL_DIGITS,3', 'XAUUSDm,Integer,SYMBOL_DIGITS,2')
+    .replace('XAUUSDm,Integer,SYMBOL_SPREAD,260', 'XAUUSDm,Integer,SYMBOL_SPREAD,60')
+    .replace('XAUUSDm,Double,SYMBOL_POINT,0.001', 'XAUUSDm,Double,SYMBOL_POINT,0.01')
+    .replace('XAUUSDm,Double,SYMBOL_TRADE_TICK_SIZE,0.001', 'XAUUSDm,Double,SYMBOL_TRADE_TICK_SIZE,0.01');
+  const r = mapSymbolToSqx('XAUUSDm', rowToData(csv, 'XAUUSDm'));
+  assert.equal(r.pipTickSize, '0.01');
+  assert.equal(r.pipTickStep, '0.01');
+  assert.equal(r.defaultSpreadPips, '60');
+});
 t('USDJPY 3 dígitos → point value 100000 JPY → 972 USD (ejemplo staff SQX)', () => {
   const r = mapSymbolToSqx('USDJPY3', rowToData(USDJPY3_CSV, 'USDJPY3'), { fxRates: { JPY: 0.00972 } });
   assert.equal(r.pointValueUSD, '972');
@@ -329,14 +385,14 @@ t('XAUUSDm → orderSizeStep = volume step 0.01', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
   assert.equal(r.orderSizeStep, '0.01');
 });
-t('XAUUSDm → swap LONG -523.8 pts → -52.38 $/día', () => {
+t('XAUUSDm → swap LONG -523.8 pts → -523.8 (points, sin conversión)', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
-  assert.equal(r.swapLongUSD, '-52.38');
+  assert.equal(r.swapLongUSD, '-523.8');
   assert.equal(r.swapShortUSD, '0');
   assert.equal(r.swapUse, 'true');
-  assert.equal(r.swapType, 'money');
+  assert.equal(r.swapType, 'points');
 });
-t('EURUSD → swap -7.5 pts → -7.5 $/día', () => {
+t('EURUSD → swap -7.5 pts → -7.5 (points, sin conversión)', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
   assert.equal(r.swapLongUSD, '-7.5');
   assert.equal(r.swapShortUSD, '1.5');
@@ -380,10 +436,10 @@ t('EURGBP → point value 100000 GBP → 127000 USD (fxRates GBP=1.27)', () => {
   const r = mapSymbolToSqx('EURGBP', rowToData(EURGBP_CSV, 'EURGBP'), { fxRates: { GBP: 1.27 } });
   assert.equal(r.pointValueUSD, '127000');
 });
-t('EURGBP → swap -7.5 GBP → -9.525 USD', () => {
+t('EURGBP → swap en puntos -7.5 → -7.5 (points: sin conversión FX aunque haya fxRates)', () => {
   const r = mapSymbolToSqx('EURGBP', rowToData(EURGBP_CSV, 'EURGBP'), { fxRates: { GBP: 1.27 } });
-  assert.equal(r.swapLongUSD, '-9.525');
-  assert.equal(r.swapShortUSD, '1.905');
+  assert.equal(r.swapLongUSD, '-7.5');
+  assert.equal(r.swapShortUSD, '1.5');
 });
 t('EURGBP sin fxRates → point value se queda en 100000 (sin convertir)', () => {
   const r = mapSymbolToSqx('EURGBP', rowToData(EURGBP_CSV, 'EURGBP'));
@@ -406,9 +462,9 @@ t('USDCHF → point value = contractSize 100000 CHF → 114000 USD (ejemplo staf
   const r = mapSymbolToSqx('USDCHF', rowToData(USDCHF_CSV, 'USDCHF'), { fxRates: { CHF: 1.14 } });
   assert.equal(r.pointValueUSD, '114000');
 });
-t('USDCHF → swap en puntos: -9.3 CHF → -10.602 USD', () => {
+t('USDCHF → swap en puntos: -9.3 → -9.3 (points: sin conversión FX)', () => {
   const r = mapSymbolToSqx('USDCHF', rowToData(USDCHF_CSV, 'USDCHF'), { fxRates: { CHF: 1.14 } });
-  assert.equal(r.swapLongUSD, '-10.602');
+  assert.equal(r.swapLongUSD, '-9.3');
   assert.equal(r.swapShortUSD, '0');
 });
 t('US500 (índice) → point value usa tickValue/tickSize = 10, no contractSize=1', () => {
@@ -416,10 +472,10 @@ t('US500 (índice) → point value usa tickValue/tickSize = 10, no contractSize=
   assert.equal(r.dataType, 'Indices');
   assert.equal(r.pointValueUSD, '10');
 });
-t('US500 (índice) → swap en puntos sin conversión FX (ya en depósito USD)', () => {
+t('US500 (índice) → swap en puntos: -5.2 → -5.2 (points, sin conversión)', () => {
   const r = mapSymbolToSqx('US500', rowToData(US500_CSV, 'US500'), { fxRates: { EUR: 1.09 } });
-  assert.equal(r.swapLongUSD, '-0.52');
-  assert.equal(r.swapType, 'money');
+  assert.equal(r.swapLongUSD, '-5.2');
+  assert.equal(r.swapType, 'points');
 });
 t('EURGBP swap mode 3 (CURRENCY_MARGIN) → type money, swap en EUR → USD', () => {
   const r = mapSymbolToSqx('EURGBP', rowToData(EURGBP_M3_CSV, 'EURGBP'), { fxRates: { EUR: 1.09, GBP: 1.27 } });
@@ -427,6 +483,7 @@ t('EURGBP swap mode 3 (CURRENCY_MARGIN) → type money, swap en EUR → USD', ()
   assert.equal(r.swapLongUSD, '-8.175');
   assert.equal(r.swapShortUSD, '1.635');
   assert.equal(r.pointValueUSD, '127000');
+  assert.equal(r.note.swapLongUSD, '-7.5 EUR→USD');
 });
 t('EURUSD swap mode 7 (INTEREST_OPEN) → type percentage, valor crudo', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_M7_CSV, 'EURUSD'));
@@ -434,6 +491,7 @@ t('EURUSD swap mode 7 (INTEREST_OPEN) → type percentage, valor crudo', () => {
   assert.equal(r.swapLongUSD, '2.5');
   assert.equal(r.swapShortUSD, '-1.5');
   assert.equal(r.swapUse, 'true');
+  assert.equal(r.note.swapLongUSD, '2.5 %');
 });
 t('EURUSD swap mode 7 → triple swap on = FRIDAY (rollover3days=5)', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_M7_CSV, 'EURUSD'));
@@ -474,16 +532,17 @@ t('US500 → nota del point value muestra tickValue/tickSize', () => {
   const r = mapSymbolToSqx('US500', rowToData(US500_CSV, 'US500'));
   assert.equal(r.note.pointValueUSD, 'tickValue/tickSize 0.1 ÷ 0.01');
 });
-t('EURUSD swap en puntos → nota muestra pts × point', () => {
+t('EURUSD swap en puntos → nota muestra pts (unidad nativa)', () => {
   const r = mapSymbolToSqx('EURUSD', rowToData(EURUSD_CSV, 'EURUSD'));
-  assert.equal(r.note.swapLongUSD, '-7.5 pts × point');
+  assert.equal(r.note.swapLongUSD, '-7.5 pts');
 });
 t('no incluye commissionType (queda vacío en SQX)', () => {
   const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
   assert.ok(!('commissionType' in r));
 });
-t('17 campos en SQX_FIELDS', () => {
-  assert.equal(SQX_FIELDS.length, 17);
+t('18 campos en SQX_FIELDS (incluye digits)', () => {
+  assert.equal(SQX_FIELDS.length, 18);
+  assert.ok(SQX_FIELDS.some(f => f.key === 'decimals'));
   assert.ok(!SQX_FIELDS.some(f => f.key === 'commissionType'));
 });
 t('cada campo SQX tiene descripción no vacía', () => {
@@ -504,6 +563,133 @@ t('fallback base metal sin categoría → Commodities', () => assert.equal(mapDa
 t('fallback par de divisas sin categoría → Forex', () => assert.equal(mapDataType('', 'EUR', 'USD'), 'Forex'));
 t('fallback base crypto sin categoría → Crypto', () => assert.equal(mapDataType('', 'BTC', 'USD'), 'Crypto'));
 t('sin pistas → CFD', () => assert.equal(mapDataType('', 'FOO', 'BAR'), 'CFD'));
+
+console.log('\n═══ fmtJavaDouble() (formato Java Double.toString) ═══');
+
+t('0 → 0.0', () => assert.equal(fmtJavaDouble(0), '0.0'));
+t('0.0001 → 1.0E-4', () => assert.equal(fmtJavaDouble(0.0001), '1.0E-4'));
+t('0.00001 → 1.0E-5', () => assert.equal(fmtJavaDouble(0.00001), '1.0E-5'));
+t('0.00005 → 5.0E-5', () => assert.equal(fmtJavaDouble(0.00005), '5.0E-5'));
+t('0.000015 → 1.5E-5', () => assert.equal(fmtJavaDouble(0.000015), '1.5E-5'));
+t('0.001 → 0.001', () => assert.equal(fmtJavaDouble(0.001), '0.001'));
+t('0.01 → 0.01', () => assert.equal(fmtJavaDouble(0.01), '0.01'));
+t('36 → 36.0', () => assert.equal(fmtJavaDouble(36), '36.0'));
+t('2.4 → 2.4', () => assert.equal(fmtJavaDouble(2.4), '2.4'));
+t('100 → 100.0', () => assert.equal(fmtJavaDouble(100), '100.0'));
+t('100000 → 100000.0', () => assert.equal(fmtJavaDouble(100000), '100000.0'));
+t('-599 → -599.0', () => assert.equal(fmtJavaDouble(-599), '-599.0'));
+t('string "0.0001" → 1.0E-4', () => assert.equal(fmtJavaDouble('0.0001'), '1.0E-4'));
+t('string "36" → 36.0', () => assert.equal(fmtJavaDouble('36'), '36.0'));
+t('sin ruido de precisión: 0.0001 no es 1.0000000000000002E-4', () => {
+  assert.equal(fmtJavaDouble(0.0001), '1.0E-4');
+});
+
+console.log('\n═══ buildInstrumentsXml() ═══');
+
+function bySymbolOf(csvText, opts) {
+  const data = parseCsv(csvText);
+  const by = {};
+  for (const s of data.keys()) by[s] = mapSymbolToSqx(s, data.get(s), { cleanSuffix: true, ...opts });
+  return by;
+}
+
+const EXNESS_BROKER = { id: 12, name: '[Exness]', description: 'Exness', timezone: 'Etc/UTC', postfix: '_exness', mtUse: true, spUse: true };
+
+t('XAUUSDm → línea InstrumentInfo completa (formato Exness)', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(XAUUSD_CSV), EXNESS_BROKER);
+  const line = xml.split('\n').find((l) => l.includes('<InstrumentInfo'));
+  assert.equal(line,
+    '  <InstrumentInfo instrument="XAUUSD_exness" description="Gold vs US Dollar" ' +
+    'tickSize="0.001" tickStep="0.001" minDistance="0.0" tickValueInMoney="0.0" ' +
+    'dateFrom="0" dateTo="0" rows="0" totalDays="0" defaultSpread="260.0" defaultSlippage="0.0" ' +
+    'decimals="3" commissions="&lt;Method type=&quot;None&quot; use=&quot;true&quot;&gt;&lt;Params/&gt;&lt;/Method&gt;" ' +
+    'pointValue="100.0" dataType="3" recognizedFromOrders="false" exchange="" country="" sector="" ' +
+    'swap="&lt;Swap use=&quot;true&quot; type=&quot;points&quot; long=&quot;-523.8&quot; short=&quot;0&quot; ' +
+    'tripleSwapOn=&quot;WEDNESDAY&quot; rolloutHour=&quot;23:00&quot;/&gt;" ' +
+    'orderSizeMultiplier="1.0" orderSizeStep="0.01" broker="12" />');
+});
+t('EURUSD → tickSize/tickStep en notación Java (1.0E-4 / 1.0E-5)', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(EURUSD_CSV), EXNESS_BROKER);
+  const line = xml.split('\n').find((l) => l.includes('<InstrumentInfo'));
+  assert.ok(line.includes('tickSize="1.0E-4"'));
+  assert.ok(line.includes('tickStep="1.0E-5"'));
+  assert.ok(line.includes('pointValue="100000.0"'));
+  assert.ok(line.includes('defaultSpread="1.0"'));
+  assert.ok(line.includes('decimals="5"'));
+  assert.ok(line.includes('dataType="3"'));
+});
+t('línea <Broker> con la configuración del broker', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(XAUUSD_CSV), EXNESS_BROKER);
+  const line = xml.split('\n').find((l) => l.includes('<Broker'));
+  assert.equal(line,
+    '  <Broker id="12" name="[Exness]" description="Exness" timezone="Etc/UTC" ' +
+    'postfix="_exness" mtUse="true" spUse="true" />');
+});
+t('envoltorio <Instruments> con encabezado y cierre', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(XAUUSD_CSV), EXNESS_BROKER);
+  assert.ok(xml.startsWith('<Instruments>\n'));
+  assert.ok(xml.trimEnd().endsWith('</Instruments>'));
+});
+t('un InstrumentInfo por símbolo, en orden de aparición', () => {
+  const csv = EURUSD_CSV + '\n' + XAUUSD_CSV.split('\n').slice(1).join('\n');
+  const xml = buildInstrumentsXml(bySymbolOf(csv), EXNESS_BROKER);
+  const lines = xml.split('\n').filter((l) => l.includes('<InstrumentInfo'));
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].includes('instrument="EURUSD_exness"'));
+  assert.ok(lines[1].includes('instrument="XAUUSD_exness"'));
+});
+t('postfix vacío → instrument sin sufijo', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(XAUUSD_CSV), { ...EXNESS_BROKER, postfix: '' });
+  const line = xml.split('\n').find((l) => l.includes('<InstrumentInfo'));
+  assert.ok(line.includes('instrument="XAUUSD"'));
+});
+t('filtrar por símbolos → solo los seleccionados, en el orden pedido', () => {
+  const csv = EURUSD_CSV + '\n' + XAUUSD_CSV.split('\n').slice(1).join('\n');
+  const all = bySymbolOf(csv);
+  const xml = buildInstrumentsXml(all, EXNESS_BROKER, ['XAUUSDm']);
+  const lines = xml.split('\n').filter((l) => l.includes('<InstrumentInfo'));
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].includes('instrument="XAUUSD_exness"'));
+});
+t('filtrar por símbolos → orden = el de la lista, no el del CSV', () => {
+  const csv = EURUSD_CSV + '\n' + XAUUSD_CSV.split('\n').slice(1).join('\n');
+  const xml = buildInstrumentsXml(bySymbolOf(csv), EXNESS_BROKER, ['XAUUSDm', 'EURUSD']);
+  const lines = xml.split('\n').filter((l) => l.includes('<InstrumentInfo'));
+  assert.ok(lines[0].includes('instrument="XAUUSD_exness"'));
+  assert.ok(lines[1].includes('instrument="EURUSD_exness"'));
+});
+t('filtrar con símbolo inexistente → se ignora sin error', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(EURUSD_CSV), EXNESS_BROKER, ['NOSUCH']);
+  assert.ok(!xml.split('\n').some((l) => l.includes('<InstrumentInfo')));
+});
+t('lista vacía o sin argumento → todos los símbolos', () => {
+  const bySym = bySymbolOf(EURUSD_CSV);
+  const a = buildInstrumentsXml(bySym, EXNESS_BROKER, []);
+  const b = buildInstrumentsXml(bySym, EXNESS_BROKER);
+  assert.equal(a, b);
+});
+t('dataType de Indices → 6, Crypto → 7, Stocks → 1 (mapa DATATYPE_XML_INT)', () => {
+  assert.equal(DATATYPE_XML_INT.Indices, 6);
+  assert.equal(DATATYPE_XML_INT.Crypto, 7);
+  assert.equal(DATATYPE_XML_INT.Stocks, 1);
+  assert.equal(DATATYPE_XML_INT.Forex, 3);
+  assert.equal(DATATYPE_XML_INT.Commodities, 3);
+  assert.equal(DATATYPE_XML_INT.CFD, 4);
+});
+t('swap tipo money (mode 3) → long/short en USD', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(EURGBP_M3_CSV, { fxRates: { EUR: 1.09, GBP: 1.27 } }), EXNESS_BROKER);
+  const line = xml.split('\n').find((l) => l.includes('<InstrumentInfo'));
+  assert.ok(line.includes('type=&quot;money&quot;'));
+  assert.ok(line.includes('long=&quot;-8.175&quot;'));
+  assert.ok(line.includes('short=&quot;1.635&quot;'));
+});
+t('swap tipo percentage (mode 7) → valor crudo en porcentaje', () => {
+  const xml = buildInstrumentsXml(bySymbolOf(EURUSD_M7_CSV), EXNESS_BROKER);
+  const line = xml.split('\n').find((l) => l.includes('<InstrumentInfo'));
+  assert.ok(line.includes('type=&quot;percentage&quot;'));
+  assert.ok(line.includes('long=&quot;2.5&quot;'));
+  assert.ok(line.includes('short=&quot;-1.5&quot;'));
+});
 
 console.log(`\n${ok} ok, ${fail} fail`);
 process.exit(fail > 0 ? 1 : 0);

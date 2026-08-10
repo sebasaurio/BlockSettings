@@ -871,11 +871,16 @@
                 <div v-if="row.desc" class="bsg-sqspec-fld-desc">{{ row.desc }}</div>
               </td>
               <td v-for="s in sqxSpecSymbols" :key="s" class="bsg-sqspec-cell" @click="sqxCopyCell($event, row, s)">
-                <input v-if="row.key==='rolloutHour'"
+                <input v-if="row.editable && row.key==='rolloutHour'"
                   class="bsg-sqspec-input" type="time"
                   :value="row.values[s]"
                   @click.stop
-                  @change="onSqxRolloutChange(s, $event.target.value)" />
+                  @change="onSqxEditChange(row.key, s, $event.target.value)" />
+                <input v-else-if="row.editable"
+                  class="bsg-sqspec-input" type="number" step="any" min="0"
+                  :value="row.values[s]"
+                  @click.stop
+                  @change="onSqxEditChange(row.key, s, $event.target.value)" />
                 <input v-else
                   class="bsg-sqspec-input" readonly
                   :value="row.values[s]"
@@ -893,6 +898,71 @@
 
       <!-- Estado vacío -->
       <div v-else class="bsg-sqspec-empty">Sin CSV cargado. Arrastra un archivo arriba para ver los campos SQX.</div>
+
+      <!-- Broker profile → Instruments.xml -->
+      <div v-if="sqxSpecSymbols.length" class="bsg-sqspec-broker">
+        <div class="bsg-sqspec-fx-head">
+          <span>🏦 Broker profile → Instruments.xml</span>
+          <span class="bsg-sqspec-fx-hint">configura el broker y descarga el archivo que importa SQX (Update_SQX_Instruments)</span>
+        </div>
+
+        <!-- Selección de símbolos a incluir en el XML -->
+        <div class="bsg-sqspec-symsel">
+          <div class="bsg-sqspec-fx-head">
+            <span>📌 Símbolos incluidos</span>
+            <span class="bsg-sqspec-fx-hint">{{ sqxXmlCount }} de {{ sqxSpecSymbols.length }} seleccionados</span>
+            <button class="bsg-preset-btn" @click="sqxXmlSetAll(true)">Todos</button>
+            <button class="bsg-preset-btn" @click="sqxXmlSetAll(false)">Ninguno</button>
+          </div>
+          <div class="bsg-sqspec-symsel-list">
+            <label v-for="s in sqxSpecSymbols" :key="s" class="bsg-sqspec-toggle bsg-sqspec-symsel-item">
+              <input type="checkbox" :checked="sqxXmlSymSel[s] !== false" @change="sqxToggleXmlSym(s)" />
+              <span>{{ s }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="bsg-sqspec-broker-grid">
+          <label class="bsg-sqspec-broker-item">
+            <span class="bsg-sqspec-fx-ccy">Broker ID</span>
+            <input type="number" step="1" min="0" v-model.number="sqxBroker.id" class="bsg-sqspec-input" />
+          </label>
+          <label class="bsg-sqspec-broker-item">
+            <span class="bsg-sqspec-fx-ccy">Name</span>
+            <input type="text" v-model="sqxBroker.name" class="bsg-sqspec-input" />
+          </label>
+          <label class="bsg-sqspec-broker-item">
+            <span class="bsg-sqspec-fx-ccy">Description</span>
+            <input type="text" v-model="sqxBroker.description" class="bsg-sqspec-input" />
+          </label>
+          <label class="bsg-sqspec-broker-item">
+            <span class="bsg-sqspec-fx-ccy">Timezone</span>
+            <input type="text" v-model="sqxBroker.timezone" class="bsg-sqspec-input" />
+          </label>
+          <label class="bsg-sqspec-broker-item">
+            <span class="bsg-sqspec-fx-ccy">Postfix</span>
+            <input type="text" v-model="sqxBroker.postfix" placeholder="_exness" class="bsg-sqspec-input" />
+          </label>
+          <div class="bsg-sqspec-broker-item">
+            <label class="bsg-sqspec-toggle">
+              <input type="checkbox" v-model="sqxBroker.mtUse" />
+              <span>MT5 use</span>
+            </label>
+            <label class="bsg-sqspec-toggle">
+              <input type="checkbox" v-model="sqxBroker.spUse" />
+              <span>SQX Platform use</span>
+            </label>
+          </div>
+        </div>
+        <div class="bsg-sqspec-options">
+          <button class="bsg-preset-btn" @click="downloadInstrumentsXml"
+            title="Genera y descarga el Instruments.xml con los símbolos seleccionados">⬇ Descargar Instruments.xml</button>
+          <button class="bsg-preset-btn" @click="sqxPreviewXml = !sqxPreviewXml"
+            title="Mostrar/ocultar el XML generado">{{ sqxPreviewXml ? 'Ocultar' : 'Ver' }} XML</button>
+        </div>
+        <textarea v-if="sqxPreviewXml" class="bsg-sqspec-preview bsg-thin-scroll" readonly
+          :value="sqxInstrumentsXml" rows="14" spellcheck="false"></textarea>
+      </div>
     </div>
 
   </div><!-- /right -->
@@ -2546,7 +2616,22 @@ function useSqxSpecs(ui) {
   const sqxSpecConvertFx = ref(true);      // convertir a USD pares sin dólar
   const sqxFxRates = reactive({});         // { GBP: 1.27, EUR: 1.09, ... } — CCY → USD
   const sqxFxLoading = ref(false);
-  const sqxRolloutEdits = reactive({});    // { symbol: 'HH:MM' } - rollout editable por símbolo
+  // Campos de la tabla editables por símbolo (override manual del mapeo).
+  const SQX_EDITABLE_KEYS = ['rolloutHour', 'defaultSpreadPips', 'defaultSlippagePips'];
+  const sqxSpecEdits = reactive({});       // { key: { symbol: valor } }
+  const sqxPreviewXml = ref(false);        // mostrar/ocultar preview del Instruments.xml
+
+  // Configuración del broker para el Instruments.xml del broker profile.
+  // Se prellena con los valores del archivo de referencia de Exness.
+  const sqxBroker = reactive({
+    id: 12,
+    name: '[Exness]',
+    description: 'Exness',
+    timezone: 'Etc/UTC',
+    postfix: '_exness',
+    mtUse: true,
+    spUse: true
+  });
 
   // Monedas de beneficio (quote) distintas de USD presentes en el CSV.
   // Para esas, el point value y los swaps están en otra moneda y conviene
@@ -2637,6 +2722,35 @@ function useSqxSpecs(ui) {
     return out;
   });
 
+  // Selección de símbolos a incluir en el Instruments.xml.
+  // Default: todos seleccionados (la clave no está, o vale !== false).
+  const sqxXmlSymSel = ref({});
+  const sqxXmlSymbols = computed(() =>
+    sqxSpecSymbols.value.filter((s) => sqxXmlSymSel.value[s] !== false)
+  );
+  const sqxXmlCount = computed(() => sqxXmlSymbols.value.length);
+  function sqxToggleXmlSym(sym) {
+    const sel = { ...sqxXmlSymSel.value };
+    if (sel[sym] === false) delete sel[sym];
+    else sel[sym] = false;
+    sqxXmlSymSel.value = sel;
+  }
+  function sqxXmlSetAll(on) {
+    if (on) sqxXmlSymSel.value = {};
+    else {
+      const sel = {};
+      for (const s of sqxSpecSymbols.value) sel[s] = false;
+      sqxXmlSymSel.value = sel;
+    }
+  }
+
+  // Valor efectivo de una celda: el override manual si existe, si no el mapeado.
+  function sqxSpecValue(sym, key) {
+    const edits = sqxSpecEdits[key];
+    if (edits && edits[sym] != null) return edits[sym];
+    return sqxSpecBySymbol.value[sym]?.[key];
+  }
+
   // Fila por campo SQX: { key, label, editable, values: {sym: valor} }
   const sqxSpecTable = computed(() => {
     const bySym = sqxSpecBySymbol.value;
@@ -2646,13 +2760,10 @@ function useSqxSpecs(ui) {
       const values = {};
       const notes = {};
       for (const s of symbols) {
-        const v = bySym[s][f.key];
-        values[s] = f.key === 'rolloutHour'
-          ? (sqxRolloutEdits[s] || v)
-          : v;
+        values[s] = SQX_EDITABLE_KEYS.includes(f.key) ? sqxSpecValue(s, f.key) : bySym[s][f.key];
         notes[s] = (bySym[s].note && bySym[s].note[f.key]) || '';
       }
-      return { key: f.key, label: f.label, desc: f.desc || '', editable: f.key === 'rolloutHour', values, notes };
+      return { key: f.key, label: f.label, desc: f.desc || '', editable: SQX_EDITABLE_KEYS.includes(f.key), values, notes };
     });
   });
 
@@ -2687,8 +2798,10 @@ function useSqxSpecs(ui) {
     readFile(file);
   }
 
-  function onSqxRolloutChange(symbol, value) {
-    sqxRolloutEdits[symbol] = value;
+  function onSqxEditChange(key, symbol, value) {
+    if (!sqxSpecEdits[key]) sqxSpecEdits[key] = reactive({});
+    if (value === '' || value == null) delete sqxSpecEdits[key][symbol];
+    else sqxSpecEdits[key][symbol] = value;
   }
 
   // Copia el valor de una celda (si el usuario clickeó en el input de rollout,
@@ -2716,6 +2829,41 @@ function useSqxSpecs(ui) {
     copyText([head, ...rows].join('\n'), `Tabla completa (${syms.length} símbolos) copiada`);
   }
 
+  // Instruments.xml del broker profile: se construye con los resultados mapeados
+  // de los símbolos seleccionados y la configuración de broker editable
+  // (buildInstrumentsXml vive en el mapper).
+  const sqxInstrumentsXml = computed(() => {
+    const bySym = sqxSpecBySymbol.value;
+    if (!sqxXmlSymbols.value.length) return '';
+    const pick = {};
+    for (const s of sqxXmlSymbols.value) {
+      if (!bySym[s]) continue;
+      const m = { ...bySym[s] };
+      for (const k of SQX_EDITABLE_KEYS) {
+        const e = sqxSpecValue(s, k);
+        if (e != null && e !== '') m[k] = e;
+      }
+      pick[s] = m;
+    }
+    try { return mapper.buildInstrumentsXml(pick, sqxBroker); }
+    catch (e) { ui.toast(e.message, 'error', '🧬 Specs'); return ''; }
+  });
+
+  function downloadInstrumentsXml() {
+    const xml = sqxInstrumentsXml.value;
+    if (!xml) return;
+    const blob = new Blob([xml], { type: 'application/xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Instruments.xml';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    ui.toast(`Instruments.xml descargado (${sqxXmlSymbols.value.length} instrumentos)`, 'success', '🧬 Specs');
+  }
+
   async function copyText(text, msg) {
     const ok = await ui.copyToClipboard(text);
     ui.toast(ok ? msg : 'No se pudo copiar', ok ? 'success' : 'error', '🧬 Specs');
@@ -2725,9 +2873,11 @@ function useSqxSpecs(ui) {
     sqxSpecDrag, sqxSpecCleanSuffix, sqxSpecConvertFx,
     sqxFxRates, sqxFxRateList, sqxFxMissing, sqxFxLoading, sqxFxCcies: sqxQuoteCcies,
     sqxSpecSymbols, sqxSpecTable,
-    onSqxSpecFile, onSqxSpecDrop, onSqxSpecRolloutChange: onSqxRolloutChange,
+    onSqxSpecFile, onSqxSpecDrop, onSqxEditChange,
     retryFxRates, setFxRate,
     sqxCopyCell, sqxCopyRow, sqxCopyAll,
+    sqxBroker, sqxPreviewXml, sqxInstrumentsXml, downloadInstrumentsXml,
+    sqxXmlSymSel, sqxXmlSymbols, sqxXmlCount, sqxToggleXmlSym, sqxXmlSetAll,
   };
 }
 
@@ -3495,9 +3645,14 @@ function bsgInit() {
         sqxFxCcies: sqspec.sqxFxCcies,
         sqxSpecSymbols: sqspec.sqxSpecSymbols, sqxSpecTable: sqspec.sqxSpecTable,
         onSqxSpecFile: sqspec.onSqxSpecFile, onSqxSpecDrop: sqspec.onSqxSpecDrop,
-        onSqxRolloutChange: sqspec.onSqxSpecRolloutChange,
+        onSqxEditChange: sqspec.onSqxEditChange,
         retryFxRates: sqspec.retryFxRates, setFxRate: sqspec.setFxRate,
         sqxCopyCell: sqspec.sqxCopyCell, sqxCopyRow: sqspec.sqxCopyRow, sqxCopyAll: sqspec.sqxCopyAll,
+        sqxBroker: sqspec.sqxBroker, sqxPreviewXml: sqspec.sqxPreviewXml,
+        sqxInstrumentsXml: sqspec.sqxInstrumentsXml, downloadInstrumentsXml: sqspec.downloadInstrumentsXml,
+        sqxXmlSymSel: sqspec.sqxXmlSymSel, sqxXmlSymbols: sqspec.sqxXmlSymbols,
+        sqxXmlCount: sqspec.sqxXmlCount, sqxToggleXmlSym: sqspec.sqxToggleXmlSym,
+        sqxXmlSetAll: sqspec.sqxXmlSetAll,
         // download
         analyze, download: download.download, downloadDefault: download.downloadDefault,
         exportCSV: download.exportCSV, exportJSON: download.exportJSON,
