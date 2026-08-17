@@ -184,7 +184,8 @@ export const BASE_VMUL = {forex_major:1.0,forex_minor:1.2,index:1.5,crypto:2.2,c
 export function tfMult(m) {
   if(m<=1)return.45;if(m<=3)return.60;if(m<=5)return.72;if(m<=10)return.88;
   if(m<=15)return 1.0;if(m<=20)return 1.12;if(m<=30)return 1.28;if(m<=60)return 1.65;
-  if(m<=120)return 2.0;if(m<=240)return 2.6;if(m<=480)return 3.2;return 4.0;
+  if(m<=120)return 2.0;if(m<=240)return 2.6;if(m<=480)return 3.2;
+  if(m<=1440)return 3.2;return 5.0;
 }
 
 export function computeRanges(tfMins, assetType, dailyVol=0, strategyMult=1.0) {
@@ -198,39 +199,57 @@ export function computeRanges(tfMins, assetType, dailyVol=0, strategyMult=1.0) {
   }
   const sn = (v, s=1) => Math.max(s, Math.round(v/s)*s);
   const fn = (v, d=2)  => parseFloat(v.toFixed(d));
-  const session = Math.max(2, Math.round(390/Math.max(1, tfMins)));
+  // Escala power-law por familia: period = base × effMult^exp.
+  // exp < 1 satura el crecimiento en estrategias largas (evita RSI ~252 en
+  // position/W1) y frena la contracción en scalping M1 (evita RSI 2-5).
+  // Con effMult = 1 (ancla day/M15) el resultado queda idéntico al clásico.
+  const P = (base, exp, step=1) => Math.max(step, Math.round((base * Math.pow(Math.max(em, .2), exp)) / step) * step);
+  // Sesión de trading en minutos por tipo de activo (para VWAP):
+  // equities/índices 390 (6.5h), forex/crypto 1440 (24h), commodities ~23h.
+  const SESSION_MIN = {stock:390,index:390,forex_major:1440,forex_minor:1440,crypto:1440,commodity:1380};
+  const session = Math.max(2, Math.round((SESSION_MIN[assetType] || 390)/Math.max(1, tfMins)));
   return {
     _tfMult: tm, _volMult: vm, _strategyMult: strategyMult, _effMult: em,
-    cci:      {period:{min:sn(8*em),max:sn(28*em),step:1},level:{min:sn(70*vm,5),max:sn(140*vm,5),step:5}},
-    rsi:      {period:{min:sn(9*em),max:sn(21*em),step:1}},
-    stoch:    {kPeriod:{min:sn(5*em),max:sn(14*em),step:1},dPeriod:{min:3,max:5,step:1},slowing:{min:3,max:5,step:1}},
-    macd:     {fast:{min:sn(8*em),max:sn(16*em),step:1},slow:{min:sn(18*em),max:sn(32*em),step:1},smooth:{min:7,max:12,step:1}},
-    bb:       {period:{min:sn(15*em),max:sn(30*em),step:1},deviation:{min:fn(Math.max(.5,1.4*vm*.7)),max:fn(Math.min(4,2.5*vm)),step:.1}},
-    atr:      {period:{min:sn(10*em),max:sn(20*em),step:1}},
-    ma:       {period:{min:sn(8*em),max:sn(60*em,5),step:Math.max(1,sn(em*.5))}},
-    adx:      {period:{min:sn(10*em),max:sn(18*em),step:1}},
+    cci:      {period:{min:P(8,.35),max:P(28,.35),step:1},level:{min:sn(70*vm,5),max:sn(140*vm,5),step:5}},
+    rsi:      {period:{min:P(9,.30),max:P(21,.30),step:1}},
+    stoch:    {kPeriod:{min:P(5,.35),max:P(14,.35),step:1},dPeriod:{min:3,max:5,step:1},slowing:{min:3,max:5,step:1}},
+    macd:     {fast:{min:P(8,.40),max:P(16,.40),step:1},slow:{min:P(18,.40),max:P(32,.40),step:1},smooth:{min:7,max:12,step:1}},
+    bb:       {period:{min:P(15,.50),max:P(30,.50),step:1},deviation:{min:fn(Math.max(.5,1.4*vm*.7)),max:fn(Math.min(4,2.5*vm)),step:.1}},
+    atr:      {period:{min:P(10,.45),max:P(20,.45),step:1}},
+    ma:       {period:{min:P(8,.60),max:P(60,.60),step:Math.max(1,sn(em*.5))}},
+    adx:      {period:{min:P(10,.40),max:P(18,.40),step:1}},
     vwap:     {period:{min:sn(session*.5),max:sn(session*2,2),step:Math.max(1,sn(session*.15))}},
     avwap:    {stdDev:{min:fn(Math.max(.5,.8/vm)),max:fn(Math.min(4,2.5*vm)),step:.25}},
     psar:     {step:{min:fn(Math.max(.005,.01/vm),3),max:fn(Math.min(.06,.025*vm),3),step:.005},maximum:{min:fn(Math.max(.1,.15/vm)),max:fn(Math.min(.5,.2*vm+.1)),step:.05}},
-    generic:  {period:{min:sn(9*em),max:sn(21*em),step:1}},
-    ichimoku: {tenkan:{min:sn(6*em),max:sn(12*em),step:1},kijun:{min:sn(18*em),max:sn(34*em),step:1},senkou:{min:sn(40*em,2),max:sn(64*em,2),step:2}},
-    kama:     {er:{min:sn(7*em),max:sn(15*em),step:1},short:{min:2,max:4,step:1},long:{min:sn(22*em,2),max:sn(40*em,2),step:2}},
-    wavetrend:{channel:{min:sn(6*em),max:sn(14*em),step:1},average:{min:sn(18*em,2),max:sn(30*em,2),step:2}},
-    stc:      {stoch:{min:sn(8*em),max:sn(14*em),step:1},fast:{min:sn(18*em),max:sn(28*em),step:1},slow:{min:sn(30*em,2),max:sn(52*em,2),step:2}},
+    generic:  {period:{min:P(9,.35),max:P(21,.35),step:1}},
+    ichimoku: {tenkan:{min:P(6,.40),max:P(12,.40),step:1},kijun:{min:P(18,.40),max:P(34,.40),step:1},senkou:{min:P(40,.40,2),max:P(64,.40,2),step:2}},
+    kama:     {er:{min:P(7,.35),max:P(15,.35),step:1},short:{min:2,max:4,step:1},long:{min:P(22,.45,2),max:P(40,.45,2),step:2}},
+    wavetrend:{channel:{min:P(6,.35),max:P(14,.35),step:1},average:{min:P(18,.45,2),max:P(30,.45,2),step:2}},
+    stc:      {stoch:{min:P(8,.35),max:P(14,.35),step:1},fast:{min:P(18,.40),max:P(28,.40),step:1},slow:{min:P(30,.45,2),max:P(52,.45,2),step:2}},
     laguerre: {gamma:{min:.1,max:.9,step:.05}},
   };
 }
 
-export function dynStep(baseStep, effMult) {
-  if (effMult > 2.5) return baseStep * 2;
-  return baseStep;
+// Redondea a un step "bonito" (1/2/5×10^n) para acotar la cardinalidad.
+export function niceStep(raw) {
+  if (raw <= 1) return 1;
+  if (raw <= 2) return 2;
+  if (raw <= 5) return 5;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const m = raw / pow;
+  return (m <= 2 ? 2 : m <= 5 ? 5 : 10) * pow;
 }
 
+// Ajusta el step de cada range de periodo entero para mantener el espacio
+// de búsqueda acotado (≤ ~60 valores por parámetro). Los parámetros finos
+// (psar, bb.deviation, laguerre gamma, etc.) conservan su step base.
 export function applyDynamicSteps(r) {
-  const em = r._effMult;
   const walk = (obj) => {
     if (obj && typeof obj === 'object' && 'min' in obj && 'max' in obj && 'step' in obj) {
-      obj.step = dynStep(obj.step, em);
+      if (Number.isInteger(obj.step) && obj.step >= 1) {
+        const spread = obj.max - obj.min;
+        if (spread / obj.step > 60) obj.step = niceStep(spread / 60);
+      }
       return;
     }
     for (const k of Object.keys(obj || {})) {
@@ -250,6 +269,12 @@ export function applyConstrainers(r) {
   if (r.macd?.slow && r.macd?.fast) {
     if (r.macd.slow.min <= r.macd.fast.max) r.macd.slow.min = r.macd.fast.max + r.macd.fast.step;
     if (r.macd.slow.max <= r.macd.slow.min)  r.macd.slow.max = r.macd.slow.min + 5;
+    // Señal EMA no puede suavizar más barras que la EMA lenta
+    // (evita smooth >= slow en scalping, p.ej. smooth 7-12 con slow 10-18).
+    if (r.macd.smooth) {
+      if (r.macd.smooth.min >= r.macd.slow.min) r.macd.smooth.min = r.macd.slow.min - r.macd.smooth.step;
+      if (r.macd.smooth.max >= r.macd.slow.min) r.macd.smooth.max = Math.max(r.macd.smooth.min + r.macd.smooth.step, r.macd.slow.min - 1);
+    }
   }
   if (r.ichimoku) {
     if (r.ichimoku.kijun.min  <= r.ichimoku.tenkan.max) r.ichimoku.kijun.min  = r.ichimoku.tenkan.max + r.ichimoku.tenkan.step;
