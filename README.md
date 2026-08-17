@@ -12,7 +12,18 @@ un `.sqb` parcheado listo para importarlo en SQX.
 | `BlockSettings.zip`   | Plantilla de `config.xml` con todos los bloques de SQX. El HTML lo lee, parchea y reempaqueta. |
 | `extracted/config.xml` | XML original extraído del zip (referencia, 21k líneas, 546 bloques). |
 | `extracted/USDJPY_M15_patched.xml` | Ejemplo de salida parcheada (USDJPY M15). |
+| `docs/RANGOS_CALIBRACION.md` | Referencia de fórmulas: power-law, tfMult, volMult, VWAP, steps y constrainers. |
+| `docs/INDICATORS.md` | Schema de la tabla declarativa `INDICATORS` (qué bloque parchea qué parámetro). |
 | `tests/` | Suite Node de tests (ver sección "Validación" abajo). |
+
+> 🤖 **Para IAs (y cualquier mantenedor):** antes de tocar la lógica de
+> calibración, leer [`docs/RANGOS_CALIBRACION.md`](docs/RANGOS_CALIBRACION.md)
+> (fórmulas de rangos, escalas y cálculos) y [`docs/INDICATORS.md`](docs/INDICATORS.md)
+> (catálogo de bloques). La lógica vive **triplicada** en `data/bsg-core.mjs`
+> (API), `index.html` (browser) y `tests/lib_bsg.mjs` (tests) — cualquier
+> cambio de cálculo se replica en las tres copias, se valida con
+> `node tests/test_core_parity.mjs` y, si cambia la salida, se regenera el
+> canonical con `node tests/regression_patched_xml.mjs --update`.
 
 ## Símbolos disponibles (83 en total)
 
@@ -47,11 +58,12 @@ Los currency futures (6B/6E/6J/6A/6C) usan el multiplicador de **forex_minor** (
    que usa SQX internamente. La anualización se ajusta automáticamente:
    `1d → √252`, `1wk → √52`, `1mo → √12`.
 5. **Selecciona modo de estrategia** (Scalping / Day / Swing / Position). Cada modo
-   aplica un multiplicador propio sobre los periodos base. Ejemplo con USDJPY M15:
-   - **Scalping** (0.5×): CCI 4-14, RSI 5-11, MA 4-30
+   aplica una escala power-law sobre los periodos base (`period = base × effMult^exp`,
+   con `exp` por familia de indicador — ver "Multiplicadores" abajo). Ejemplo con USDJPY M15:
+   - **Scalping** (0.5×): CCI 6-22, RSI 7-17, MA 5-40
    - **Day** (1.0×): CCI 8-28, RSI 9-21, MA 8-60
-   - **Swing** (1.8×): CCI 14-50, RSI 16-38, MA 14-110
-   - **Position** (3.0×): CCI 24-84, RSI 27-63, MA 24-180
+   - **Swing** (1.8×): CCI 10-34, RSI 11-25, MA 11-85
+   - **Position** (3.0×): CCI 12-41, RSI 13-29, MA 15-116
 
    El multiplicador efectivo se muestra en las stats: `effMult = tfMult × strategyMult`.
 6. **(Opcional) Selecciona un kit de indicadores** (Todos / Trend Following / Mean
@@ -95,10 +107,11 @@ El HTML:
 
 1. **Descarga el zip** vía `fetch('./BlockSettings.zip')`.
 2. **Lo descomprime en memoria** (raw deflate con `DecompressionStream`).
-3. **Calcula rangos** en `computeRanges(tfMins, assetType, dailyVol)` con la
-   fórmula `rango = base × tfMult × volMult` y redondeo a step.
-4. **Genera la patch list** en `buildPatchList(ranges)`: 41 reglas que cubren
-   ~118 keys de bloque y 460 parámetros.
+3. **Calcula rangos** en `computeRanges(tfMins, assetType, dailyVol)` con
+   escala power-law por familia (`period = base × effMult^exp`) y redondeo
+   a step.
+4. **Genera la patch list** en `buildPatchList(ranges)`: 57 reglas que cubren
+   332 keys de bloque.
 5. **Aplica los parches** con `applyPatchesToXml(xml, patches)`:
    - Regex `<Block key="..." ...>...</Block>` para localizar el bloque.
    - Regex `<Param key="#Period#" .../>` para localizar el param dentro.
@@ -121,7 +134,7 @@ El HTML:
 | ATR | Period | 10 | 20 | 1 |
 | SMA/EMA/TEMA | Period | 8 | 60 | 1 |
 | ADX | Period | 10 | 18 | 1 |
-| VWAP | VWAP Period | 13 | 52 | 4 |
+| VWAP | VWAP Period | 48 | 192 | 14 |
 | AnchoredVWAP | StdDev Mult | 0.8 | 2.5 | 0.25 |
 | ParabolicSAR | Step | 0.01 | 0.025 | 0.005 |
 | Ichimoku | Tenkan | 6 | 12 | 1 |
@@ -135,17 +148,49 @@ El HTML:
 | SchaffTrendCycle | Stoch Period | 8 | 14 | 1 |
 | LaguerreRSI | Gamma | 0.1 | 0.9 | 0.05 |
 
-Total: **41 parámetros únicos** × ~11 bloques cada uno = ~460 atributos
-`minValue`/`maxValue`/`step` parcheados por descarga.
+> Nota: la tabla muestra el ancla **day/M15** para forex_major. VWAP depende
+> de la sesión del tipo de activo (1440 min forex/crypto, 390 equities,
+> 1380 commodities): para equities M15 sigue siendo 13-52.
+
+Total: **57 patches** sobre **332 block keys** — ~1250 params
+(`blockKey|paramKey`) actualizados por descarga.
 
 ## Multiplicadores
 
 - **tfMult** (por timeframe): M1=0.45, M5=0.72, M15=1.00, M30=1.28, H1=1.65,
-  H4=2.6, D1=3.2, W1=4.0.
+  H4=2.6, D1=3.2, W1=5.0.
 - **volMult** (por tipo de activo): forex_major=1.0, forex_minor=1.2,
   index=1.5, crypto=2.2, commodity=1.3, stock=1.2.
 - **Ajuste por volatilidad real** (Yahoo Finance): si la `annualVol` de Yahoo
   difiere de la `BASE_VOL` esperada, se interpola el `volMult` entre 0.5× y 2.5×.
+
+### Escala power-law por familia (desde feat/refinar-rangos-indicadores)
+
+Los periodos ya NO escalan linealmente con `effMult`: usan
+`period = base × effMult^exp` con exponente por familia de indicador. Esto
+satura el crecimiento en estrategias largas (position + W1 ya no produce
+RSI 108-252 ni CCI 96-336) y frena la contracción en scalping M1 (ya no
+produce RSI 2-5). El ancla **day/M15 (`effMult=1`) queda idéntica** a los
+defaults clásicos.
+
+| Exponente | Familias | Efecto en position/W1 |
+|---|---|---|
+| 0.30 | RSI | 9-21 → 20-47 (antes 108-252) |
+| 0.35 | CCI, Stoch K, generic, KAMA ER, WaveTrend channel, STC stoch | 8-28 → 21-72 (antes 96-336) |
+| 0.40 | MACD fast/slow, ADX, Ichimoku, STC fast | 8-16 → 24-47 (antes 96-192) |
+| 0.45 | ATR, KAMA long, WaveTrend avg, STC slow | 10-20 → 34-68 (antes 120-240) |
+| 0.50 | Bollinger period | 15-30 → 58-116 (antes 180-360) |
+| 0.60 | MA (SMA/EMA/TEMA + MA Advanced) | 8-60 → 41-305 (antes 96-720) |
+
+- **VWAP**: el periodo se deriva de la sesión de trading **por tipo de
+  activo** — equities/índices 390 min, forex/crypto 1440 min, commodities
+  1380 min — y es independiente del modo de estrategia.
+- **Steps por cardinalidad**: cada rango de periodo entero ajusta su step
+  para mantener ≤ ~60 valores por parámetro (p.ej. swing M15 MA 11-85 pasa
+  de step 1 a step 2). Los parámetros finos (PSAR, BB deviation, Laguerre
+  gamma) conservan su step base.
+- **Constrainer MACD**: la señal (`#Smooth#`) nunca supera el mínimo de la
+  EMA lenta (evita smooth 7-12 con slow 10-18 en scalping M1).
 
 ## Validación
 
@@ -173,7 +218,7 @@ M15 se guarda además en `extracted/USDJPY_M15_patched.xml` para inspección.
 | `tests/test_yahoo_sym.mjs` | `toYahooSym()` y `classifySym()` — todos los tipos de activo + edge cases. |
 | `tests/test_vol_regime.mjs` | `computeVolRegime()` — low / normal / high / null. |
 | `tests/test_yahoo_cache.mjs` | Cache de Yahoo: round-trip, TTL, trim a 50, JSON corrupto. |
-| `tests/test_build_patch_list.mjs` | 41 patches / 118 block keys (regression canónica), shape, kits. |
+| `tests/test_build_patch_list.mjs` | 57 patches / 332 block keys (regresión canónica), shape, kits. |
 | `tests/test_resolve_range.mjs` | String paths, function specs, pass-through, null `r`. |
 | `tests/test_constrainers_edge.mjs` | effMult=4/10/16, threshold 2.5, todos los asset types, safety net. |
 | `tests/test_indicators_meta.mjs` | Cada indicador referencia bloques que existen en `config.xml` (detecta bloques rotos). |
@@ -329,7 +374,6 @@ El primer test detecta drift entre `data/bsg-core.mjs` (el módulo que
 importan los handlers) y `tests/lib_bsg.mjs` (la copia que usan los tests).
 Si pasa, la API produce los mismos rangos que el resto del proyecto.
 
-> ⚠️ `tests/regression_patched_xml.mjs` puede fallar por drift pre-existente
-> entre `lib_bsg.mjs` y el archivo committed en `extracted/USDJPY_M15_patched.xml`.
-> No está relacionado con la API. Regenerar el canonical con
-> `node tests/regression_patched_xml.mjs --update` cuando cambie la lógica.
+> ⚠️ Si cambiás la lógica de calibración a propósito, regenerá el canonical
+> con `node tests/regression_patched_xml.mjs --update` y revisá el diff antes
+> de commitear (la regresión es el canario).

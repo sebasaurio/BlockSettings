@@ -3,6 +3,11 @@
 Tabla declarativa que mapea cada indicador a los bloques SQX que debe parchar.
 `buildPatchList()` la recorre para producir la lista de patches por calibración.
 
+> Las **fórmulas de los rangos** (power-law por familia, tfMult, volMult,
+> sesión VWAP, steps por cardinalidad y constrainers) viven en
+> [`RANGOS_CALIBRACION.md`](RANGOS_CALIBRACION.md). Este documento cubre solo
+> el catálogo declarativo.
+
 Ubicación: `index.html` L757 (también duplicada en `tests/lib_bsg.mjs`).
 
 ---
@@ -101,7 +106,32 @@ Si no especificás `blocks`, el placeholder aplica a **todos** los blocks del ar
 | `stc.slow`         | STC slow EMA                                       |
 | `laguerre.gamma`   | Laguerre γ (0.1–0.9)                               |
 
-Para añadir un campo nuevo, hay que tocar **también** `computeRanges()` (L1132-1149).
+### Escala power-law (desde feat/refinar-rangos-indicadores)
+
+`computeRanges()` ya NO escala periodos linealmente (`base × effMult`): usa el
+helper local `P(base, exp, step) = base × effMult^exp` con exponente por
+familia. `effMult = 1` (ancla day/M15) produce el valor clásico sin cambios.
+
+| Exponente | Familias |
+|---|---|
+| 0.30 | RSI |
+| 0.35 | CCI, Stoch K, generic, KAMA ER, WaveTrend channel, STC stoch |
+| 0.40 | MACD fast/slow, ADX, Ichimoku tenkan/kijun/senkou, STC fast |
+| 0.45 | ATR, KAMA long, WaveTrend average, STC slow |
+| 0.50 | Bollinger period |
+| 0.60 | MA (SMA/EMA/TEMA + MA Advanced) |
+
+Detalles adicionales:
+
+- **VWAP** usa la sesión por tipo de activo (`SESSION_MIN`: equities/índices
+  390, forex/crypto 1440, commodities 1380 minutos) y no depende del modo.
+- **Steps por cardinalidad**: `applyDynamicSteps()` ajusta el step de periodos
+  enteros para mantener ≤ ~60 valores por parámetro (helper `niceStep`).
+- **Constrainer MACD**: `smooth.max` se acota por debajo de `slow.min`.
+- **tfMult W1 = 5.0** (ya no comparte 4.0 con D1).
+
+Para añadir un campo nuevo, hay que tocar **también** `computeRanges()` (índices
+de línea en `index.html` — buscar `function computeRanges`).
 
 ---
 

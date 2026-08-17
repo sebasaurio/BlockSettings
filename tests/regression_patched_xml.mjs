@@ -39,6 +39,17 @@ if (fresh === canonical) {
   process.exit(0);
 }
 
+// ── --update: regenerate the canonical from the current logic ─────────
+// Útil cuando la lógica de calibración cambia a propósito (p.ej.
+// feat/refinar-rangos-indicadores). Revisar el diff de abajo antes de
+// actualizar: la regresión es el canario, no al revés.
+if (process.argv.includes('--update')) {
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(PATCHED_XML_PATH, fresh, 'utf-8');
+  console.log('UPDATE: canonical extracted/USDJPY_M15_patched.xml regenerated');
+  process.exit(0);
+}
+
 // ── If they differ, show a focused diff to help diagnose ──────────────
 console.log('FAIL: fresh output differs from committed canonical');
 console.log(`  fresh:     ${fresh.length} bytes`);

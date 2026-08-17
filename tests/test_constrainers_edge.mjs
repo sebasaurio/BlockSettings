@@ -39,13 +39,21 @@ t('effMult=4.0 does not crash', () => {
   assert.equal(issues.length, 0, `inverted ranges: ${issues.join('; ')}`);
 });
 
-t('effMult=4.0 doubles steps where effMult>2.5', () => {
+t('effMult=4.0 keeps cardinality-bounded steps (no blanket doubling)', () => {
   const r = computeRanges(15, 'forex_major', 0, 4.0);
   applyDynamicSteps(r);
   applyConstrainers(r);
-  assert.equal(r.cci.period.step, 2,  `cci.period.step=${r.cci.period.step}`);
-  assert.equal(r.macd.fast.step, 2,   `macd.fast.step=${r.macd.fast.step}`);
-  assert.equal(r.ichimoku.senkou.step, 4, `ichimoku.senkou.step=${r.ichimoku.senkou.step}`);
+  assert.equal(r.cci.period.step, 1,        `cci.period.step=${r.cci.period.step}`);
+  assert.equal(r.macd.fast.step, 1,         `macd.fast.step=${r.macd.fast.step}`);
+  assert.equal(r.ichimoku.senkou.step, 2,   `ichimoku.senkou.step=${r.ichimoku.senkou.step}`);
+});
+
+t('effMult=4.0 saturates RSI (power-law: 14-32, not 36-84)', () => {
+  const r = computeRanges(15, 'forex_major', 0, 4.0);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.equal(r.rsi.period.min, 14, `rsi.min=${r.rsi.period.min}`);
+  assert.equal(r.rsi.period.max, 32, `rsi.max=${r.rsi.period.max}`);
 });
 
 t('effMult=10.0 (extreme) does not crash and stays consistent', () => {
@@ -54,28 +62,54 @@ t('effMult=10.0 (extreme) does not crash and stays consistent', () => {
   applyConstrainers(r);
   const issues = noInvertedRanges(r);
   assert.equal(issues.length, 0, `inverted: ${issues.join('; ')}`);
+  assert.ok(r.rsi.period.max <= 45, `rsi.max=${r.rsi.period.max} should saturate below 45 (linear would be 210)`);
 });
 
-// ── Strategy mode on a long TF amplifies further ──────────────────────
-t('W1 position: effMult=4.0*4.0=16.0 (max) does not crash', () => {
-  const r = computeRanges(10080, 'forex_major', 0, 4.0);
+// ── W1 vs D1 must now differ (tfMult W1 = 5.0, D1 = 3.2) ─────────────
+t('W1 position: effMult=5.0*3.0=15.0 does not crash', () => {
+  const r = computeRanges(10080, 'forex_major', 0, 3.0);
   applyDynamicSteps(r);
   applyConstrainers(r);
   const issues = noInvertedRanges(r);
   assert.equal(issues.length, 0, `inverted: ${issues.join('; ')}`);
 });
 
-// ── effMult just above threshold (2.51) vs just below (2.49) ─────────
-t('effMult=2.51 doubles step (just above threshold)', () => {
-  const r = computeRanges(15, 'forex_major', 0, 2.51);
-  applyDynamicSteps(r);
-  assert.equal(r.cci.period.step, 2);
+t('W1 vs D1: tfMult differs (5.0 vs 3.2) and W1 ranges are longer', () => {
+  const w = computeRanges(10080, 'forex_major', 0, 3.0);
+  const d = computeRanges(1440, 'forex_major', 0, 3.0);
+  assert.equal(w._tfMult, 5.0, `W1 tfMult=${w._tfMult}`);
+  assert.equal(d._tfMult, 3.2, `D1 tfMult=${d._tfMult}`);
+  assert.ok(w.cci.period.max > d.cci.period.max, `W1 cci.max=${w.cci.period.max} should be > D1 cci.max=${d.cci.period.max}`);
 });
 
-t('effMult=2.49 does NOT double step (just below threshold)', () => {
-  const r = computeRanges(15, 'forex_major', 0, 2.49);
+t('W1 position saturates RSI at 47 max (power-law, was 252 linear)', () => {
+  const r = computeRanges(10080, 'forex_major', 0, 3.0);
   applyDynamicSteps(r);
-  assert.equal(r.cci.period.step, 1);
+  applyConstrainers(r);
+  assert.equal(r.rsi.period.max, 47, `rsi.max=${r.rsi.period.max}`);
+});
+
+// ── Scalping M1 must not degenerate (power-law floor) ─────────────────
+t('Scalping M1: RSI 6-13 (not 2-5), CCI 5-17 (not 2-6)', () => {
+  const r = computeRanges(1, 'forex_major', 0, 0.5);
+  applyDynamicSteps(r);
+  applyConstrainers(r);
+  assert.equal(r.rsi.period.min, 6, `rsi.min=${r.rsi.period.min}`);
+  assert.equal(r.rsi.period.max, 13, `rsi.max=${r.rsi.period.max}`);
+  assert.equal(r.cci.period.min, 5, `cci.min=${r.cci.period.min}`);
+});
+
+// ── Cardinality threshold: spread/step > 60 refines step ──────────────
+t('swing M15 MA spread 74/step1 → step refines to 2 (<=60 values)', () => {
+  const r = computeRanges(15, 'forex_major', 0, 1.8);
+  applyDynamicSteps(r);
+  assert.equal(r.ma.period.step, 2, `ma.step=${r.ma.period.step}`);
+});
+
+t('day M15 MA spread 52/step1 → step stays 1 (below threshold)', () => {
+  const r = computeRanges(15, 'forex_major', 0, 1.0);
+  applyDynamicSteps(r);
+  assert.equal(r.ma.period.step, 1, `ma.step=${r.ma.period.step}`);
 });
 
 // ── Constrainer invariants under stress ───────────────────────────────
