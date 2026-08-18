@@ -25,7 +25,7 @@ import {
 import { runCalibration } from '../lib/pipeline.mjs';
 import { readParams, corsHeaders, jsonError } from '../lib/http.mjs';
 
-export const config = { runtime: 'edge' };
+export const config = { runtime: 'nodejs' };
 
 export default async function handler(req) {
   if (req.method === 'OPTIONS') {

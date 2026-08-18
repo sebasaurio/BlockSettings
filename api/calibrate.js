@@ -5,9 +5,9 @@
 //
 // Returns the patched .sqb as application/zip with diagnostic headers.
 //
-// Edge runtime: no cold start, runs the same code as the browser UI via
+// Node.js runtime: runs the same code as the browser UI via
 // data/bsg-core.mjs. The original BlockSettings.zip is fetched from the
-// same deployment and cached for the lifetime of the Edge worker.
+// same deployment and cached for the lifetime of the worker.
 //
 // Handler delgado: parseo/validación en data/bsg-core/input.mjs, pipeline
 // compartida en api/lib/pipeline.mjs, HTTP helpers en api/lib/http.mjs.
@@ -17,7 +17,7 @@ import { runCalibration, assembleSqb } from '../lib/pipeline.mjs';
 import { loadTemplateSqb } from '../lib/template.mjs';
 import { readParams, corsHeaders, jsonError } from '../lib/http.mjs';
 
-export const config = { runtime: 'edge' };
+export const config = { runtime: 'nodejs' };
 
 export default async function handler(req) {
   if (req.method === 'OPTIONS') {

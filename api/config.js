@@ -3,7 +3,7 @@
 // Si falla la carga (caso file:// o local sin server), window.__BSG_CONFIG__
 // queda undefined y el cliente cae al fallback 'auto' (HTTPS→local, resto→external).
 
-export const config = { runtime: 'edge' };
+export const config = { runtime: 'nodejs' };
 
 const ALLOWED_MODES = new Set(['local', 'external', 'auto']);
 const rawMode = process.env.BSG_PROXY_MODE;

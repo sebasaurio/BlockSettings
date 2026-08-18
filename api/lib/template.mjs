@@ -1,7 +1,7 @@
 // api/lib/template.mjs — Carga y cache del .sqb plantilla (BlockSettings.zip).
 // Parte del refactor (Fase 1): antes duplicado en calibrate.js y preview.js.
 //
-// Edge workers son long-lived, así que la cache sobrevive entre requests.
+// Los workers de Vercel son long-lived, así que la cache sobrevive entre requests.
 
 let _sqbCache = null;
 let _sqbFetchPromise = null;

@@ -1,8 +1,8 @@
 // /api/yahoo.js — Serverless proxy a Yahoo Finance para sortear CORS.
-// Edge runtime: sin cold-start, cache integrada.
+// Node.js runtime: sin cold-start, cache integrada.
 // Whitelist: solo permite *.finance.yahoo.com (no es un proxy abierto).
 
-export const config = { runtime: 'edge' };
+export const config = { runtime: 'nodejs' };
 
 const ALLOWED_HOSTS = new Set([
   'query1.finance.yahoo.com',
