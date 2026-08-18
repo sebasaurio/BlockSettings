@@ -5,6 +5,10 @@
 // (StopLoss.StopLoss, ProfitTarget.ProfitTarget y sus variantes FixedValue,
 // PctValue y ATRBasedValue). NO parchea el .sqb: es un panel de referencia
 // que deriva los rangos de la volatilidad real del símbolo (1 ATR ≈ X).
+//
+// F5 (afinación): pip/tick por símbolo real, volatilidad escalada por sesión
+// de trading, periodos ATR adaptativos al timeframe, variantes por régimen
+// de volatilidad y análisis de block settings SQX (parse + interpretación).
 
 import { pipSizeFor } from './symbols.mjs';
 import { tfMult, BASE_VOL } from './ranges.mjs';
@@ -12,6 +16,47 @@ import { tfMult, BASE_VOL } from './ranges.mjs';
 // Precio de referencia por tipo de activo, usado solo si Yahoo no reporta
 // precio (offline / cache vieja).
 export const REF_PRICE = { forex_major: 1.1, forex_minor: 100, index: 20000, crypto: 60000, commodity: 2500, stock: 200 };
+
+// ── Pip/tick por símbolo (convención de broker) ────────────────────────────
+// Fuente de verdad para instrumentos con convención NO derivable del tipo de
+// activo. La UI puede overridear por ticker (localStorage bsg.customPips.v1).
+export const PIP_SIZES = {
+  // Metales / energías CFD
+  XAUUSD: 0.01, GOLD: 0.01,
+  XAGUSD: 0.001, SILVER: 0.001,
+  XTIUSD: 0.01, OIL: 0.01, WTI: 0.01, USOIL: 0.01,
+  XBRUSD: 0.01, BRENT: 0.01, UKOIL: 0.01,
+  NATGAS: 0.001, NG: 0.001,
+  XPDUSD: 0.01, PALLADIUM: 0.01,
+  XPTUSD: 0.01, PLATINUM: 0.01,
+  XCUUSD: 0.001, COPPER: 0.001,
+  // Futuros (tick estándar del contrato)
+  CL: 0.01, MCL: 0.01,
+  GC: 0.1, MGC: 0.1,
+  SI: 0.005,
+  HG: 0.0005,
+  PL: 0.1, PA: 0.1,
+  ZB: 0.03125, ZN: 0.015625,
+  ZC: 0.25, ZW: 0.25, ZS: 0.25,
+  LE: 0.025, GF: 0.025,
+  // Futuros de índice (tick del contrato)
+  ES: 0.25, MES: 0.25, NQ: 0.25, MNQ: 0.25, YM: 1, RTY: 0.1,
+  // Currency futures: 1 pip = 0.0001 (JPY: 0.01)
+  '6B': 0.0001, '6E': 0.0001, '6J': 0.01, '6A': 0.0001, '6C': 0.0001,
+  '6S': 0.0001, '6M': 0.0001, '6N': 0.0001,
+};
+
+// Sesión de trading en minutos por tipo de activo (para escalar σ intraday).
+// Equities/índices 390 (6.5h), commodities ~23h (1380), forex/crypto 24h.
+export const SLTP_SESSION_MIN = { stock: 390, index: 390, forex_major: 1440, forex_minor: 1440, crypto: 1440, commodity: 1380 };
+
+// pipSizeFor extendido: override por ticker > tabla PIP_SIZES > convención base.
+export function sltpPipSize(sym, assetType, overrides = null) {
+  const s = String(sym || '').toUpperCase().trim().replace(/[_\-].*$/, '');
+  if (overrides && overrides[s]) return overrides[s];
+  if (PIP_SIZES[s]) return PIP_SIZES[s];
+  return pipSizeFor(s, assetType);
+}
 
 // Perfiles de riesgo ordenados de stop más estrecho a más amplio.
 // `sl.mult` / `tp.mult` = múltiplo de ATR; `sl.period` / `tp.period` = rango
@@ -98,24 +143,33 @@ export function sltpIntervalFor(tfMins) {
   return { interval: '1wk', range: '10y' };                                                // W1+
 }
 
-// ATR ≈ 1.6 × σ_bar. σ_bar = σ_diaria × √(tfMins / 1440).
+// ATR ≈ 1.6 × σ_bar. σ_bar = σ_diaria × √(tfMins / session) con session = minutos
+// de sesión de trading del activo (390 acciones/índices, 1380 commodities,
+// 1440 forex/crypto) — la volatilidad intraday se concentra en la sesión.
 // De ahí: atrPct (fracción del precio), atrPrice y atrPips (precio / pip).
 // Si opts.atr > 0 (ATR real de Wilder en unidades de precio), se prefiere
-// ese valor sobre la estimación; _meta.atrSource lo refleja.
+// ese valor sobre la estimación; _meta.atrSource lo refleja ('intraday',
+// 'daily' o 'estimate').
 export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult = 1.0, opts = {}) {
-  const sym      = opts.sym || '';
-  const price    = opts.lastPrice > 0 ? opts.lastPrice : REF_PRICE[assetType] || 100;
+  const sym         = opts.sym || '';
+  const price       = opts.lastPrice > 0 ? opts.lastPrice : REF_PRICE[assetType] || 100;
   const useRefPrice = !(opts.lastPrice > 0);
-  const pip      = pipSizeFor(sym, assetType);
-  const unit     = (assetType === 'forex_major' || assetType === 'forex_minor') ? 'pips' : 'points';
-  const sigma    = dailyVol > 0 ? dailyVol : BASE_VOL[assetType] || 0.01;
-  const realAtr  = opts.atr > 0 ? opts.atr : 0;
-  const atrPeriod = opts.atrPeriod || 14;
-  const atrPct   = realAtr > 0 ? realAtr / price : sigma * Math.sqrt(Math.max(1, tfMins) / 1440) * 1.6;
-  const atrPrice = atrPct * price;
-  const atrPips  = atrPrice / pip;
-  const effMult  = tfMult(tfMins) * strategyMult;
-  const pipsStep = sltpNiceStep(atrPips);
+  const pipOverride = opts.pipOverride || null;
+  // pipOverride: número > 0 (valor directo) o mapa { SYM: valor }.
+  const pip         = typeof pipOverride === 'number' && pipOverride > 0
+    ? pipOverride
+    : sltpPipSize(sym, assetType, typeof pipOverride === 'object' && pipOverride ? pipOverride : null);
+  const unit        = (assetType === 'forex_major' || assetType === 'forex_minor') ? 'pips' : 'points';
+  const sigma       = dailyVol > 0 ? dailyVol : BASE_VOL[assetType] || 0.01;
+  const realAtr     = opts.atr > 0 ? opts.atr : 0;
+  const atrPeriod   = opts.atrPeriod || 14;
+  const session     = opts.sessionMin || SLTP_SESSION_MIN[assetType] || 1440;
+  const tfM         = Math.max(1, tfMins);
+  const atrPct      = realAtr > 0 ? realAtr / price : sigma * Math.sqrt(tfM / session) * 1.6;
+  const atrPrice    = atrPct * price;
+  const atrPips     = atrPrice / pip;
+  const effMult     = tfMult(tfMins) * strategyMult;
+  const pipsStep    = sltpNiceStep(atrPips);
 
   const build = (mult) => {
     const fixed = {
@@ -133,6 +187,16 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
     return { fixed, pct, mult: { min: mult[0], max: mult[1], step: 0.1 } };
   };
 
+  // Periodo ATR adaptativo al timeframe: escala el rango base del perfil por
+  // tfMult con clamp al rango máximo SQX (2-50 barras). tfMult=1 (M15, ancla)
+  // conserva los periodos clásicos del perfil.
+  const tfm = tfMult(tfMins);
+  const scalePeriod = ([lo, hi]) => {
+    const min = Math.min(50, Math.max(2, Math.round(lo * tfm)));
+    const max = Math.min(50, Math.max(min + 1, Math.round(hi * tfm)));
+    return { min, max, step: 1 };
+  };
+
   const profiles = {};
   for (const p of SLTP_PROFILES) {
     const sl = build(p.sl.mult);
@@ -141,22 +205,32 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
     profiles[p.key] = {
       key: p.key, label: p.label, icon: p.icon, desc: p.desc,
       rr: parseFloat(rr.toFixed(2)),
-      sl: { ...sl, period: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
-      tp: { ...tp, period: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
+      sl: { ...sl, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
+      tp: { ...tp, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
     };
+  }
+
+  // Variantes por régimen de volatilidad (perfil sugerido para low/normal/high).
+  const suggestion = {};
+  if (opts.strategyKey) {
+    for (const regime of ['low', 'normal', 'high']) {
+      suggestion[regime] = recommendSltpProfile(opts.strategyKey, regime);
+    }
   }
 
   return {
     _meta: {
       sym, assetType, tfMins, strategyMult, effMult,
       sigma: parseFloat(sigma.toFixed(6)),
-      price, useRefPrice, pip, unit,
+      price, useRefPrice, pip, unit, session,
+      pipOverride: Boolean(pipOverride),
       atrPct: parseFloat(atrPct.toFixed(6)),
       atrPips: parseFloat(atrPips.toFixed(4)),
-      atrSource: realAtr > 0 ? 'real' : 'estimate',
+      atrSource: realAtr > 0 ? (opts.atrSource || 'real') : 'estimate',
       atrPeriod,
     },
     profiles,
+    suggestion,
   };
 }
 
@@ -185,4 +259,219 @@ export function recommendSltpProfile(strategyKey, regime) {
   if (regime === 'high') idx = Math.min(SLTP_PROFILE_ORDER.length - 1, idx + 1);
   else if (regime === 'low') idx = Math.max(0, idx - 1);
   return SLTP_PROFILE_ORDER[idx];
+}
+
+// ── Análisis de block settings SQX (F5: no patchea, solo interpreta) ──────
+// parseSltpBlockValues() extrae los parámetros SL/TP reales de un config.xml
+// (template o calibrado) con scoping por <Value> — el <Param key="#Value#">
+// aparece en varios sub-valores (FixedValue=pips, ATRBasedValue=×ATR) y cada
+// uno se interpreta distinto.
+// analyzeSltpFromBlocks() los convierte a pips/ATR/% usando el meta del
+// símbolo activo y los compara contra el perfil sugerido.
+
+export const SLTP_SENTINELS = new Set([
+  '-1000001','-1000002','-1000003','-1000004','-1000005','-1000006','-1000007','-1000008',
+  '-1000009','-1000010','-1000011','-1000012','-1000013','-1000014','-1000015','-1000016',
+]);
+
+const numOrNull = (v) => {
+  if (v == null || v === '' || v === 'undefined' || v === 'null') return null;
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickAttr = (tag, name) => (tag.match(new RegExp(`\\b${name}="([^"]*)"`)) || [])[1];
+
+// Rango sugerido de "Exit after bars" (time exit) por timeframe: el template
+// SQX trae 5-20; en TFs altos pocas barras bastan, en TFs bajos se permite más.
+export function computeExitAfterBarsRange(tfMins) {
+  const tfm = tfMult(tfMins);
+  const lo = Math.min(15, Math.max(2, Math.round(5 / tfm)));
+  const hi = Math.min(30, Math.max(lo + 1, Math.round(20 / tfm)));
+  return { min: lo, max: hi, step: 1 };
+}
+
+// Sugerencia "Move SL to BE add pips" (referencia; SQX no expone rangos).
+export function suggestSl2bePips(atrPips) {
+  const lo = sltpRound(atrPips * 0.25, 1);
+  const hi = Math.max(lo + 1, sltpRound(atrPips * 0.5, 1));
+  return { min: lo, max: hi, step: 1 };
+}
+
+export function parseSltpBlockValues(xmlString) {
+  const out = {};
+  const blockRe = /<Block\b[^>]*\bkey="(StopLoss\.StopLoss|ProfitTarget\.ProfitTarget|TrailingStop\.TrailingStop|TrailingStop\.TrailingActivation)"[^>]*>([\s\S]*?)<\/Block>/g;
+  let m;
+  while ((m = blockRe.exec(xmlString))) {
+    const blockKey = m[1];
+    const values = {};
+    const valueRe = /<Value\b[^>]*\bkey="(SQ\.Formulas\.[^"]*)"[^>]*>([\s\S]*?)<\/Value>/g;
+    let v;
+    while ((v = valueRe.exec(m[2]))) {
+      const params = {};
+      const paramRe = /<Param\b[^>]*\bkey="([^"]*)"[^>]*\/>/g;
+      let p;
+      while ((p = paramRe.exec(v[2]))) {
+        const tag = p[0];
+        const rawMin = pickAttr(tag, 'minValue');
+        const rawMax = pickAttr(tag, 'maxValue');
+        params[p[1]] = {
+          min: numOrNull(rawMin),
+          max: numOrNull(rawMax),
+          step: numOrNull(pickAttr(tag, 'step')),
+          sentinel: SLTP_SENTINELS.has(rawMin) || SLTP_SENTINELS.has(rawMax),
+        };
+      }
+      values[v[1]] = params;
+    }
+    out[blockKey] = values;
+  }
+  // Order blocks: #ExitAfterBars.ExitAfterBars#
+  const orderRe = /<Block\b[^>]*\bkey="(EnterAtMarket|EnterAtLimit|EnterAtStop|EnterReverseAtMarket)"[^>]*>([\s\S]*?)<\/Block>/g;
+  while ((m = orderRe.exec(xmlString))) {
+    const blockKey = m[1];
+    const p = /<Param\b[^>]*\bkey="#ExitAfterBars\.ExitAfterBars#"[^>]*\/>/g.exec(m[2]);
+    if (p) {
+      const tag = p[0];
+      const rawMin = pickAttr(tag, 'minValue');
+      const rawMax = pickAttr(tag, 'maxValue');
+      out[blockKey] = {
+        '#ExitAfterBars.ExitAfterBars#': {
+          min: numOrNull(rawMin), max: numOrNull(rawMax),
+          step: numOrNull(pickAttr(tag, 'step')),
+          sentinel: SLTP_SENTINELS.has(rawMin) || SLTP_SENTINELS.has(rawMax),
+        },
+      };
+    }
+  }
+  return out;
+}
+
+// Interpreta un rango de block setting según su semántica y devuelve la fila
+// de análisis. meta = _meta de computeSltpRanges; profile = perfiles[key].
+export function analyzeSltpFromBlocks(blockValues, meta, profile) {
+  const rows = [];
+  const flags = [];
+  const atrPips = meta && meta.atrPips > 0 ? meta.atrPips : 0;
+  const price = meta && meta.price > 0 ? meta.price : 1;
+  const pip = meta && meta.pip > 0 ? meta.pip : 1;
+
+  const toUnits = (value, kind) => {
+    // kind: 'pips' | 'atrMult' | 'bars'
+    if (kind === 'pips') return { pips: value, atrMult: atrPips ? value / atrPips : null, pct: (value * pip / price) * 100 };
+    if (kind === 'atrMult') return { pips: atrPips ? value * atrPips : null, atrMult: value, pct: atrPips ? (value * atrPips * pip / price) * 100 : null };
+    return { pips: null, atrMult: null, pct: null, bars: value };
+  };
+
+  const fmt2 = (v) => (v == null ? null : parseFloat(v.toFixed(2)));
+
+  const push = (group, block, valueKey, param, kind, range, suggested, note) => {
+    if (!range) return;
+    const actual = { min: range.min, max: range.max, step: range.step };
+    const units = range.sentinel ? {} : {
+      min: toUnits(range.min, kind), max: toUnits(range.max, kind),
+    };
+    let status = 'ok';
+    if (range.sentinel) {
+      status = 'unset';
+    } else if (kind === 'atrMult' && group === 'SL' && (range.max > 3.5 || range.min < 0.4)) {
+      status = 'warn';
+    } else if (kind === 'pips' && group === 'SL' && atrPips && (range.max / atrPips > 3.5)) {
+      status = 'warn';
+    } else if (kind === 'bars' && suggested && (range.min < suggested.min || range.max > suggested.max)) {
+      status = 'warn';
+    }
+    if (status === 'warn') flags.push(note);
+    rows.push({
+      group, block, valueKey, param, kind,
+      actual,
+      actualUnits: {
+        minPips: units.min ? fmt2(units.min.pips) : null,
+        maxPips: units.max ? fmt2(units.max.pips) : null,
+        minAtr: units.min ? fmt2(units.min.atrMult) : null,
+        maxAtr: units.max ? fmt2(units.max.atrMult) : null,
+        minPct: units.min ? fmt2(units.min.pct) : null,
+        maxPct: units.max ? fmt2(units.max.pct) : null,
+      },
+      suggested: suggested ? { ...suggested } : null,
+      status,
+      note: status === 'warn' ? note : (range.sentinel ? 'Sin definir en el .sqb (sentinel SQX)' : ''),
+    });
+  };
+
+  const slBlock = blockValues['StopLoss.StopLoss'] || {};
+  const ptBlock = blockValues['ProfitTarget.ProfitTarget'] || {};
+  const tsBlock = blockValues['TrailingStop.TrailingStop'] || {};
+  const taBlock = blockValues['TrailingStop.TrailingActivation'] || {};
+  const exitBars = blockValues['EnterAtMarket']?.['#ExitAfterBars.ExitAfterBars#']
+    || blockValues['EnterAtLimit']?.['#ExitAfterBars.ExitAfterBars#']
+    || blockValues['EnterAtStop']?.['#ExitAfterBars.ExitAfterBars#']
+    || blockValues['EnterReverseAtMarket']?.['#ExitAfterBars.ExitAfterBars#'];
+  const exitBarsSug = computeExitAfterBarsRange(meta ? meta.tfMins : 15);
+
+  const slFixed = slBlock['SQ.Formulas.SLPT.FixedValue']?.['#Value#'];
+  push('SL', 'StopLoss.StopLoss', 'FixedValue', '#Value#', 'pips', slFixed,
+    profile ? profile.sl.fixed : null, 'Stop Loss (pips) muy amplio: > 3.5×ATR');
+
+  const slAtrV = slBlock['SQ.Formulas.SLPT.ATRBasedValue']?.['#Value#'];
+  push('SL', 'StopLoss.StopLoss', 'ATRBasedValue', '#Value#', 'atrMult', slAtrV,
+    profile ? profile.sl.mult : null, 'Stop Loss ATR fuera de 0.4-3.5×ATR');
+
+  const slAtrP = slBlock['SQ.Formulas.SLPT.ATRBasedValue']?.['#AtrPeriod#'];
+  push('SL', 'StopLoss.StopLoss', 'ATRBasedValue', '#AtrPeriod#', 'bars', slAtrP,
+    profile ? profile.sl.period : null, 'ATR period del SL fuera del rango sugerido');
+
+  const ptFixed = ptBlock['SQ.Formulas.SLPT.FixedValue']?.['#Value#'];
+  push('TP', 'ProfitTarget.ProfitTarget', 'FixedValue', '#Value#', 'pips', ptFixed,
+    profile ? profile.tp.fixed : null, null);
+
+  const ptAtrV = ptBlock['SQ.Formulas.SLPT.ATRBasedValue']?.['#Value#'];
+  push('TP', 'ProfitTarget.ProfitTarget', 'ATRBasedValue', '#Value#', 'atrMult', ptAtrV,
+    profile ? profile.tp.mult : null, null);
+
+  const ptAtrP = ptBlock['SQ.Formulas.SLPT.ATRBasedValue']?.['#AtrPeriod#'];
+  push('TP', 'ProfitTarget.ProfitTarget', 'ATRBasedValue', '#AtrPeriod#', 'bars', ptAtrP,
+    profile ? profile.tp.period : null, 'ATR period del TP fuera del rango sugerido');
+
+  const tsAtrV = tsBlock['SQ.Formulas.RangeLevel.ATRBasedValue']?.['#Value#'];
+  push('Trailing', 'TrailingStop.TrailingStop', 'ATRBasedValue', '#Value#', 'atrMult', tsAtrV,
+    null, null);
+
+  const tsFixed = tsBlock['SQ.Formulas.RangeLevel.FixedValue']?.['#Value#'];
+  push('Trailing', 'TrailingStop.TrailingStop', 'FixedValue', '#Value#', 'pips', tsFixed,
+    null, null);
+
+  const taAtrV = taBlock['SQ.Formulas.Range.ATRBasedValue']?.['#Value#'];
+  push('Trailing', 'TrailingStop.TrailingActivation', 'ATRBasedValue', '#Value#', 'atrMult', taAtrV,
+    null, null);
+
+  const taFixed = taBlock['SQ.Formulas.Range.FixedValue']?.['#Value#'];
+  push('Trailing', 'TrailingStop.TrailingActivation', 'FixedValue', '#Value#', 'pips', taFixed,
+    null, null);
+
+  push('Time', 'Order blocks', null, '#ExitAfterBars#', 'bars', exitBars,
+    exitBarsSug, 'Exit after bars fuera del rango sugerido para este TF');
+
+  // R:R global usando los mid-points disponibles (ATRBasedValue preferido,
+  // FixedValue como fallback).
+  const mid = (r) => (r && !r.sentinel && r.min != null && r.max != null ? (r.min + r.max) / 2 : null);
+  const slMid = mid(slAtrV) != null ? { mult: mid(slAtrV) } : (mid(slFixed) != null && atrPips ? { pips: mid(slFixed) } : null);
+  const tpMid = mid(ptAtrV) != null ? { mult: mid(ptAtrV) } : (mid(ptFixed) != null && atrPips ? { pips: mid(ptFixed) } : null);
+  if (slMid && tpMid) {
+    const slN = slMid.mult != null ? slMid.mult : slMid.pips / atrPips;
+    const tpN = tpMid.mult != null ? tpMid.mult : tpMid.pips / atrPips;
+    if (slN > 0) {
+      const rr = parseFloat((tpN / slN).toFixed(2));
+      rows.push({
+        group: 'Resumen', block: 'R:R', valueKey: null, param: 'implied', kind: 'rr',
+        actual: { min: rr, max: rr, step: null }, actualUnits: {},
+        suggested: profile ? { min: profile.rr, max: profile.rr, step: null } : null,
+        status: rr < 1.5 ? 'warn' : 'ok',
+        note: rr < 1.5 ? 'R:R implícita < 1.5 — revisar SL/TP' : '',
+      });
+      if (rr < 1.5) flags.push('R:R implícita < 1.5 — revisar SL/TP');
+    }
+  }
+
+  return { rows, flags };
 }

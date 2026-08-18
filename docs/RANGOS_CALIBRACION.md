@@ -320,3 +320,42 @@ bundle generado. Un test de paridad vigila que el dist no se desactualice:
 
 **Casos de validación canónicos** (cubren todos los asset types y TFs):
 USDJPY M15, NZDCAD M15, 6E H1, EURUSD H1, BTCUSD H4, HG H4, XAUUSD D1, NFLX D1.
+
+---
+
+## 10. SL/TP: estimación afinada y análisis de block settings (F5)
+
+El módulo \data/bsg-core/sltp.mjs\ genera **rangos de referencia** SL/TP
+(NO parchea el .sqb) y ahora incluye análisis de los block settings reales
+de SQX.
+
+### Fórmulas de estimación (afinadas)
+
+- **ATR% por barra**: \trPct = σ_diaria × √(tfMins / session) × 1.6\ donde
+  \session\ es la sesión de trading del activo (\SLTP_SESSION_MIN\:
+  acciones/índices 390, commodities 1380, forex/crypto 1440). Antes se usaba
+  1440 para todos — la vol intraday de índices/acciones quedaba subestimada.
+- **ATR real**: Wilder(14) sobre OHLC del TF de trading (Yahoo); si falla,
+  fallback a ATR diario escalado por \√(tfMins/session)\ (\trSource:
+  'intraday' | 'daily' | 'estimate'\).
+- **Pip/tick por símbolo**: tabla \PIP_SIZES\ (metales, energías, futuros,
+  currency futures, índices) con override por ticker persistido en
+  \sg.customPips.v1\. Fallback: convención por tipo de activo.
+- **Periodos ATR adaptativos**: el rango \period\ de cada perfil se escala
+  por \	fMult\ con clamp a 2-50 (rango máximo SQX). M15 (tfMult=1) conserva
+  los periodos clásicos; D1/W1 alargan, M1 acorta.
+- **Variantes por régimen**: \computeSltpRanges(..., { strategyKey })\
+  devuelve \suggestion = { low, normal, high }\ (perfil recomendado por
+  régimen de volatilidad).
+
+### Análisis de block settings (opt-in, no patchea)
+
+\parseSltpBlockValues(xml)\ extrae los parámetros SL/TP reales de un
+config.xml con **scoping por \<Value>\** (\SQ.Formulas.SLPT.FixedValue\,
+\ATRBasedValue\, \PctValue\, \PriceLevel\ + \#ExitAfterBars#\ de los
+order blocks). \nalyzeSltpFromBlocks()\ los interpreta en pips/×ATR/%
+usando el símbolo activo y los compara contra el perfil sugerido, con flags
+(SL > 3.5×ATR, R:R < 1.5, ExitAfterBars fuera de rango). Los sentinels SQX
+(\-1000005\...\-1000016\) se marcan como \unset\.
+
+Ver \	ests/test_sltp_pip_sizes.mjs\ y \	ests/test_sltp_analyze.mjs\.

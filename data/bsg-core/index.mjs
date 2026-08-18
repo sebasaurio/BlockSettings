@@ -42,6 +42,9 @@ export {
 
 export {
   REF_PRICE,
+  PIP_SIZES,
+  SLTP_SESSION_MIN,
+  sltpPipSize,
   SLTP_PROFILES,
   SLTP_SQX_DEFAULTS,
   computeWilderAtr,
@@ -50,6 +53,11 @@ export {
   computeSltpRanges,
   SLTP_PROFILE_ORDER,
   recommendSltpProfile,
+  SLTP_SENTINELS,
+  computeExitAfterBarsRange,
+  suggestSl2bePips,
+  parseSltpBlockValues,
+  analyzeSltpFromBlocks,
 } from './sltp.mjs';
 
 export {

@@ -235,9 +235,12 @@ BlockSettings/
 │   │   ├── ranges.mjs            #     computeRanges, tfMult, niceStep,
 │   │   │                         #     applyDynamicSteps/applyConstrainers
 │   │   │                         #     (PURAS: devuelven copia), normalizeRanges
-│   │   ├── sltp.mjs              #     SL/TP: computeSltpRanges, computeWilderAtr,
-│   │   │                         #     resampleBars, sltpIntervalFor,
-│   │   │                         #     recommendSltpProfile, REF_PRICE, perfiles
+│   │   ├── sltp.mjs              #     SL/TP: computeSltpRanges (vol por sesión,
+│   │   │                         #     periodos adaptativos, variantes régimen),
+│   │   │                         #     computeWilderAtr, resampleBars, sltpIntervalFor,
+│   │   │                         #     recommendSltpProfile, PIP_SIZES + sltpPipSize,
+│   │   │                         #     REF_PRICE, perfiles. F5: parseSltpBlockValues +
+│   │   │                         #     analyzeSltpFromBlocks (análisis, NO patchea)
 │   │   ├── patch-list.mjs        #     buildPatchList, resolveRange, fmtDefVal
 │   │   ├── xml-patcher.mjs       #     applyPatchesToXml (DOM-first, regex
 │   │   │                         #     fallback → { xmlString, doc }),
@@ -318,6 +321,8 @@ BlockSettings/
     │                             #   filtrado por kits, overrides
     ├── test_patch_targets.mjs    #   XPaths de parches → nodos válidos en template XML
     ├── test_sltp_ranges.mjs      #   Rangos SL/TP: múltiples instrumentos y TFs (12KB)
+    ├── test_sltp_pip_sizes.mjs   #   F5: convenciones pip/tick por símbolo + override
+    ├── test_sltp_analyze.mjs     #   F5: análisis de block settings SQX (template real + synthetic)
     │
     │   ── Tests de Integración ──
     ├── test_core_parity.mjs      #   ⚠️ CRÍTICO: ~2100 assertions de paridad

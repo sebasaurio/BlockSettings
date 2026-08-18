@@ -588,11 +588,15 @@
           <span>1 ATR ≈ <strong>{{ fmtNum(sltpMeta.atrPips) }} {{ sltpMeta.unit }}</strong>
             <span class="bsg-muted-sub">({{ fmtPct(sltpMeta.atrPct) }} del precio)</span>
             <span v-if="sltpRealLoading" class="bsg-muted-sub">· calculando ATR real…</span>
-            <span v-else-if="sltpMeta.atrSource === 'real'" class="bsg-atr-real"
-              :title="'ATR de Wilder(' + sltpMeta.atrPeriod + ') calculado sobre el timeframe de trading real.'">✓ ATR real</span>
+            <span v-else-if="sltpMeta.atrSource === 'intraday'" class="bsg-atr-real"
+              :title="'ATR de Wilder(' + sltpMeta.atrPeriod + ') calculado sobre el timeframe de trading real.'">✓ ATR real (intraday)</span>
+            <span v-else-if="sltpMeta.atrSource === 'daily'" class="bsg-atr-real"
+              :title="'ATR diario de Wilder escalado por √(tf/session) — el fetch intraday falló.'">✓ ATR real (diario)</span>
             <span v-else class="bsg-muted-sub"
               title="No se pudo descargar OHLC al timeframe de trading (offline/cache). Se usó la estimación σ×√tf.">· estimado</span>
           </span>
+          <span v-if="sltpMeta.pipOverride" class="bsg-atr-real"
+            title="Pip/tick con override manual del usuario.">⚙ pip override</span>
           <span>Eff mult: <strong>{{ fmtNum(sltpMeta.effMult) }}×</strong></span>
         </div>
 
@@ -683,6 +687,69 @@
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <!-- F5: afinación — override de pip/tick + referencias por TF -->
+        <div v-if="sltpMeta" class="bsg-sltp-tune">
+          <label class="bsg-sltp-pip-label" title="Override del tamaño de pip/tick para este símbolo (persistido por ticker). Vacío = auto (tabla PIP_SIZES / convención).">
+            ⚙ Pip/tick override:
+            <input v-model="sltpPipOverride" type="number" min="0" step="any"
+              placeholder="auto ({{ sltpMeta.pip }})" class="bsg-sltp-pip-input" />
+          </label>
+          <span class="bsg-muted-sub">
+            Exit after bars sugerido: <strong>{{ exitAfterBarsSug.min }}–{{ exitAfterBarsSug.max }}</strong> barras ·
+            Move SL to BE: <strong v-if="sl2beSug">+{{ sl2beSug.min }}–{{ sl2beSug.max }} {{ sltpMeta.unit }}</strong><strong v-else>—</strong>
+          </span>
+        </div>
+
+        <!-- F5: análisis de block settings SQX (no parchea el .sqb) -->
+        <div class="bsg-card" style="margin-top:12px;border-color:var(--muted)">
+          <div class="bsg-card-title">🔬 Analizar block settings SQX
+            <span class="bsg-muted-sub" style="font-weight:400">
+              — interpreta SL/TP del XML en {{ sltpMeta ? sltpMeta.unit : 'pips/points' }} para este símbolo y TF
+            </span>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+            <label style="font-size:12px"><input type="radio" value="patched" v-model="sltpAnalyzeMode" /> Config calibrada (actual)</label>
+            <label style="font-size:12px"><input type="radio" value="template" v-model="sltpAnalyzeMode" /> Plantilla original</label>
+            <button class="bsg-preset-btn" @click="runSltpAnalysis"
+              :disabled="sltpAnalyzing || !sltpMeta">
+              {{ sltpAnalyzing ? '⏳ Analizando…' : '🔬 Analizar' }}
+            </button>
+          </div>
+          <div v-if="sltpAnalysisError" class="bsg-err-box" style="margin-bottom:8px">{{ sltpAnalysisError }}</div>
+          <table v-if="sltpAnalysis && sltpAnalysis.rows.length" class="bsg-ranges bsg-sltp-analyze-table">
+            <thead>
+              <tr>
+                <th>Grupo</th><th>Bloque · Param</th><th>Actual (raw)</th>
+                <th>Pips</th><th>×ATR</th><th>% precio</th><th>Sugerido</th><th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(r, i) in sltpAnalysis.rows" :key="i"
+                :class="{'bsg-sltp-warn': r.status==='warn', 'bsg-sltp-unset': r.status==='unset'}"
+                :title="r.note || ''">
+                <td class="bsg-param-name">{{ r.group }}</td>
+                <td>{{ r.block }}<span v-if="r.param !== r.kind" class="bsg-muted-sub"> · {{ r.param }}</span></td>
+                <td>{{ r.actualTxt }}</td>
+                <td>{{ r.pipsTxt }}</td>
+                <td>{{ r.atrTxt }}</td>
+                <td>{{ r.pctTxt }}</td>
+                <td>{{ r.suggestedTxt }}</td>
+                <td>
+                  <span class="bsg-sltp-status" :class="'st-'+r.status">
+                    {{ r.status === 'ok' ? '✅' : r.status === 'warn' ? '⚠️' : r.status === 'unset' ? '—' : '' }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="sltpAnalysis && sltpAnalysis.flags.length" style="margin-top:8px;font-size:12px;color:var(--warn)">
+            <strong>⚠ {{ sltpAnalysis.flags.length }} flags:</strong>
+            <ul style="margin:4px 0 0 18px">
+              <li v-for="(f, i) in sltpAnalysis.flags" :key="i">{{ f }}</li>
+            </ul>
+          </div>
         </div>
 
         <div class="bsg-sltp-foot">
@@ -1118,8 +1185,11 @@ const {
   BASE_VOL, BASE_VMUL, tfMult,
   computeRanges, applyDynamicSteps, applyConstrainers, niceStep,
   REF_PRICE, SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
+  SLTP_SESSION_MIN, PIP_SIZES,
   computeSltpRanges, computeWilderAtr, resampleBars, sltpIntervalFor,
   recommendSltpProfile, pipSizeFor,
+  computeExitAfterBarsRange, suggestSl2bePips,
+  parseSltpBlockValues, analyzeSltpFromBlocks,
   SENTINEL_VALS, fmtDefVal, resolveRange, buildPatchList,
   escRe, cssAttrEscape, applyPatchesToXml, applyPatchesToXmlRegex,
   validatePatchedDoc, validatePatchedString, parseDefaultParams,
@@ -1180,38 +1250,62 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
 
 // fetchSltpRealAtr: descarga OHLC al timeframe de trading real (intervalo
 // Yahoo mapeado por sltpIntervalFor), re-muestrea si hace falta y calcula el
-// ATR de Wilder. Devuelve {atr, atrPeriod, interval, range} o null si falla.
+// ATR de Wilder. Devuelve {atr, atrPeriod, interval, range, source} o null.
+// F5: si el fetch intraday falla, cae a barras diarias (1d/5y) y escala el
+// ATR diario por √(tfMins/session) — source 'intraday' | 'daily'.
 // Se usa para preferir ATR real sobre la estimación en computeSltpRanges.
-async function fetchSltpRealAtr(rawSym, tfMins) {
+async function fetchSltpRealAtr(rawSym, tfMins, assetType) {
   const ys = toYahooSym(rawSym);
   const { interval, range, resample } = sltpIntervalFor(tfMins);
-  for (const host of ['query1','query2']) {
-    try {
-      const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`;
-      const url = LOCAL_PROXY
-        ? `${LOCAL_PROXY}?url=${encodeURIComponent(yahooUrl)}`
-        : CORS_PROXY
-          ? CORS_PROXY + encodeURIComponent(yahooUrl)
-          : yahooUrl;
-      const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
-      if (!r.ok) continue;
-      const j = await r.json();
-      const res = j.chart?.result?.[0]; if (!res) continue;
-      const q = res.indicators?.quote?.[0] || {};
-      const opens=q.open||[], highs=q.high||[], lows=q.low||[], closes=q.close||[];
-      const n=Math.min(opens.length,highs.length,lows.length,closes.length);
-      if (n < 20) continue;
-      let bars=[];
-      for(let i=0;i<n;i++){
-        const o=opens[i],h=highs[i],l=lows[i],c=closes[i];
-        if(o==null||h==null||l==null||c==null)continue;
-        bars.push({o,h,l,c});
+
+  const fetchBars = async (intv, rng) => {
+    for (const host of ['query1','query2']) {
+      try {
+        const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${intv}&range=${rng}&includePrePost=false`;
+        const url = LOCAL_PROXY
+          ? `${LOCAL_PROXY}?url=${encodeURIComponent(yahooUrl)}`
+          : CORS_PROXY
+            ? CORS_PROXY + encodeURIComponent(yahooUrl)
+            : yahooUrl;
+        const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
+        if (!r.ok) continue;
+        const j = await r.json();
+        const res = j.chart?.result?.[0]; if (!res) continue;
+        const q = res.indicators?.quote?.[0] || {};
+        const opens=q.open||[], highs=q.high||[], lows=q.low||[], closes=q.close||[];
+        const n=Math.min(opens.length,highs.length,lows.length,closes.length);
+        if (n < 20) continue;
+        let bars=[];
+        for(let i=0;i<n;i++){
+          const o=opens[i],h=highs[i],l=lows[i],c=closes[i];
+          if(o==null||h==null||l==null||c==null)continue;
+          bars.push({o,h,l,c});
+        }
+        return bars;
+      } catch(_){continue;}
+    }
+    return null;
+  };
+
+  // Camino 1: barras del timeframe de trading (re-muestreadas si aplica).
+  const bars = await fetchBars(interval, range);
+  if (bars) {
+    const eff = resample ? resampleBars(bars, resample) : bars;
+    const atr = computeWilderAtr(eff, 14);
+    if (atr > 0) return { atr, atrPeriod: 14, interval, range, bars: eff.length, source: 'intraday' };
+  }
+
+  // Camino 2: ATR diario escalado por √(tfMins / session).
+  if (interval !== '1d') {
+    const daily = await fetchBars('1d', '5y');
+    if (daily) {
+      const atrD = computeWilderAtr(daily, 14);
+      if (atrD > 0) {
+        const session = SLTP_SESSION_MIN[assetType] || 1440;
+        const scaled = atrD * Math.sqrt(Math.max(1, tfMins) / session);
+        return { atr: scaled, atrPeriod: 14, interval: '1d', range: '5y', bars: daily.length, source: 'daily' };
       }
-      if(resample) bars=resampleBars(bars,resample);
-      const atr=computeWilderAtr(bars,14);
-      if(!(atr>0)) continue;
-      return {atr,atrPeriod:14,interval,range,bars:bars.length};
-    } catch(_){continue;}
+    }
   }
   return null;
 }
@@ -2810,8 +2904,36 @@ function bsgInit() {
 
       // ── Panel de referencia SL/TP (F4.1: no parchea el .sqb) ──────────
       const sltpProfile = Vue.ref('recommended');
-      const sltpRealAtr = Vue.ref(null);   // {atr, atrPeriod} | null — ATR real de Wilder
+      const sltpRealAtr = Vue.ref(null);   // {atr, atrPeriod, source} | null — ATR real
       const sltpRealLoading = Vue.ref(false);
+
+      // F5: override de pip/tick por ticker (persistido como bsg.customPips.v1).
+      const sltpPipOverride = Vue.ref('');
+      function loadPipOverride() {
+        try {
+          const all = JSON.parse(localStorage.getItem('bsg.customPips.v1') || '{}');
+          const sym = cfg.selectedSym.value?.sym;
+          sltpPipOverride.value = sym && all[sym] != null ? String(all[sym]) : '';
+        } catch (_) {}
+      }
+      function savePipOverride() {
+        try {
+          const all = JSON.parse(localStorage.getItem('bsg.customPips.v1') || '{}');
+          const sym = cfg.selectedSym.value?.sym;
+          if (!sym) return;
+          const v = parseFloat(sltpPipOverride.value);
+          if (isNaN(v) || v <= 0) delete all[sym];
+          else all[sym] = v;
+          localStorage.setItem('bsg.customPips.v1', JSON.stringify(all));
+        } catch (_) {}
+      }
+      Vue.watch(sltpPipOverride, savePipOverride);
+
+      // F5: análisis "desde block settings" (no parchea nada).
+      const sltpAnalyzeMode = Vue.ref('patched'); // 'patched' | 'template'
+      const sltpAnalysis = Vue.ref(null);
+      const sltpAnalyzing = Vue.ref(false);
+      const sltpAnalysisError = Vue.ref('');
 
       // Carga el ATR real del timeframe de trading en segundo plano. Si falla,
       // computeSltpRanges usa la estimación (atrSource='estimate').
@@ -2820,7 +2942,7 @@ function bsgInit() {
         if (!sym) { sltpRealAtr.value = null; return; }
         sltpRealLoading.value = true;
         try {
-          const atr = await fetchSltpRealAtr(sym, cfg.tfMins.value);
+          const atr = await fetchSltpRealAtr(sym, cfg.tfMins.value, cfg.selectedSym.value?.type);
           sltpRealAtr.value = atr;
         } catch(_) { sltpRealAtr.value = null; }
         finally { sltpRealLoading.value = false; }
@@ -2859,6 +2981,9 @@ function bsgInit() {
             lastPrice: info.lastPrice,
             atr: real ? real.atr : 0,
             atrPeriod: real ? real.atrPeriod : 14,
+            atrSource: real ? real.source : undefined,
+            strategyKey: cal.strategyMode.value,
+            pipOverride: sltpPipOverride.value ? parseFloat(sltpPipOverride.value) : null,
           }
         );
       });
@@ -2867,6 +2992,51 @@ function bsgInit() {
         const d = sltpData.value;
         return d ? d.profiles[sltpProfile.value] || null : null;
       });
+      // F5: referencias derivadas (time exit + Move SL to BE)
+      const exitAfterBarsSug = Vue.computed(() => computeExitAfterBarsRange(cfg.tfMins.value));
+      const sl2beSug = Vue.computed(() => (sltpMeta.value ? suggestSl2bePips(sltpMeta.value.atrPips) : null));
+
+      // F5: analiza los block settings SL/TP del XML (calibrado o plantilla)
+      // y los interpreta en pips/ATR/% para comparar contra el perfil activo.
+      async function runSltpAnalysis() {
+        if (asset.state.value !== 'ready' || !sltpData.value) return;
+        sltpAnalyzing.value = true;
+        sltpAnalysisError.value = '';
+        try {
+          const zipBytes = new Uint8Array(await getZipBytes());
+          const entry = await extractZipEntry(zipBytes);
+          const templateXml = new TextDecoder('utf-8').decode(entry.raw);
+          let xml = templateXml;
+          if (sltpAnalyzeMode.value === 'patched') {
+            const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null);
+            xml = applyPatchesToXml(templateXml, patches).xmlString;
+          }
+          const parsed = parseSltpBlockValues(xml);
+          const profile = sltpData.value.profiles[sltpProfile.value] || sltpData.value.profiles.recommended;
+          const analysis = analyzeSltpFromBlocks(parsed, sltpMeta.value, profile);
+          const n = (v) => (v == null ? '—' : String(v));
+          const rng = (o) => (o && o.min != null ? (o.min === o.max ? n(o.min) : `${n(o.min)}–${n(o.max)}`) : '—');
+          const pctTxt = (a, b) => (a == null ? '—' : (a === b ? `${a.toFixed(2)}%` : `${a.toFixed(2)}–${b.toFixed(2)}%`));
+          analysis.rows = analysis.rows.map(r => ({
+            group: r.group,
+            block: r.block,
+            param: r.valueKey ? `${r.valueKey.replace('SQ.Formulas.', '')} → ${r.param}` : (r.param || r.kind),
+            actualTxt: r.kind === 'rr' ? n(r.actual.min) : rng(r.actual),
+            pipsTxt: r.kind === 'rr' ? '—' : rng({ min: r.actualUnits.minPips, max: r.actualUnits.maxPips }),
+            atrTxt: r.kind === 'rr' ? '—' : rng({ min: r.actualUnits.minAtr, max: r.actualUnits.maxAtr }),
+            pctTxt: r.kind === 'rr' ? '—' : pctTxt(r.actualUnits.minPct, r.actualUnits.maxPct),
+            suggestedTxt: r.kind === 'rr' ? (r.suggested ? n(r.suggested.min) : '—') : rng(r.suggested),
+            status: r.status,
+            note: r.note || '',
+          }));
+          sltpAnalysis.value = analysis;
+          if (!analysis.rows.length) sltpAnalysisError.value = 'No se encontraron bloques SL/TP en el XML.';
+        } catch (e) {
+          sltpAnalysisError.value = friendlyError(e, 'analizar los block settings');
+        } finally {
+          sltpAnalyzing.value = false;
+        }
+      }
       const fmtPct = (v) => (parseFloat(v) * 100).toFixed(2) + '%';
       const fmtNum = (v) => {
         const n = parseFloat(v);
@@ -2900,6 +3070,8 @@ function bsgInit() {
         });
         // ATR real del timeframe de trading (asíncrono, no bloquea la UI)
         loadRealAtr();
+        // F5: override de pip para el símbolo recién seleccionado
+        loadPipOverride();
         // Recomendación automática de perfil según estrategia + régimen de vol
         sltpProfile.value = sltpSuggestion.value;
       }
@@ -3069,6 +3241,7 @@ function bsgInit() {
         cal.loadStrategy();        // F0.3: restaurar strategyMode + activeKit persistidos
         overrides.load();          // F1.4
         asset.loadDefaultParams();
+        loadPipOverride();         // F5: override de pip/tick por símbolo
         if (restored && cfg.selectedSym.value) {
           setTimeout(analyze, 100);
         }
@@ -3145,6 +3318,10 @@ function bsgInit() {
         sltpProfile, sltpData, sltpMeta, currentSltp, fmtPct, fmtNum,
         sltpSuggestion, sltpSuggestionMeta, sltpRealLoading,
         SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
+        // F5: afinación + análisis SL/TP
+        sltpPipOverride, exitAfterBarsSug, sl2beSug,
+        sltpAnalyzeMode, sltpAnalysis, sltpAnalyzing, sltpAnalysisError,
+        runSltpAnalysis,
         // F5: Symbol Specifications → SQX
         sqxSpecDrag: sqspec.sqxSpecDrag, sqxSpecCleanSuffix: sqspec.sqxSpecCleanSuffix,
         sqxSpecConvertFx: sqspec.sqxSpecConvertFx,

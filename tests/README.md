@@ -38,6 +38,9 @@ so they all wire into CI / `npm test` cleanly.
 | `test_resolve_range.mjs` | `resolveRange()` — string paths (incl. unknown → undefined), function specs, object/primitive pass-through, null `r` robustness. |
 | `test_constrainers_edge.mjs` | `applyConstrainers()` under stress: effMult=4/10/15, saturación power-law (RSI ≤ 47 en position/W1), cardinalidad de steps (spread/step ≤ 60), W1 vs D1 diferenciados, all asset types at effMult=3.0, safety net behavior on manually-broken inputs. |
 | `test_indicators_meta.mjs` | `INDICATORS` and `KITS` integrity: every indicator has label/blocks/kit/params, every block name referenced exists in `extracted/config.xml` (this catches "broken" indicators if SQX renames a block), `KITS[k].indicatorKeys` matches `INDICATORS[i].kit`. |
+| `test_sltp_ranges.mjs` | SL/TP reference ranges across instruments/TFs: profiles, pip sizes, ATR real vs estimated, recommendSltpProfile, F5 refinements (session-scaled vol, adaptive ATR periods, regime variants, pip override). |
+| `test_sltp_pip_sizes.mjs` | `PIP_SIZES` + `sltpPipSize()` — pip/tick conventions per symbol (metals, energies, futures, currency futures), overrides, suffix normalization. |
+| `test_sltp_analyze.mjs` | F5: `parseSltpBlockValues` (Value-scoped) + `analyzeSltpFromBlocks` on the real config.xml and synthetic patched fixtures — sentinels, unit interpretation (pips/ATR/%), warn flags, R:R. |
 | `test_sentinel_fmt.mjs` | `SENTINEL_VALS` contains -1000001..-1000004, `fmtDefVal()` returns "—" for sentinels / null / undefined and passes regular values through. |
 
 ## How to add a new test
