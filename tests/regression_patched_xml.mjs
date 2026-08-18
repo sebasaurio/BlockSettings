@@ -11,7 +11,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import {
-  computeRanges, applyDynamicSteps, applyConstrainers,
+  computeRanges, normalizeRanges,
   buildPatchList, applyPatchesToXml, loadConfigXml,
   CONFIG_XML_PATH, PATCHED_XML_PATH,
 } from './lib_bsg.mjs';
@@ -19,21 +19,26 @@ import {
 const xml = loadConfigXml();
 
 // ── Recompute the canonical calibration (matches validate_patcher.mjs) ─
-const r = computeRanges(15, 'forex_major', 0, 1.0);
-applyDynamicSteps(r);
-applyConstrainers(r);
+const r = normalizeRanges(computeRanges(15, 'forex_major', 0, 1.0));
 const patches = buildPatchList(r);
 
 console.log(`recomputing USDJPY M15 day calibration: ${patches.length} patches`);
 
 // ── Apply (regex path, so no DOMParser required) ───────────────────────
-const fresh = applyPatchesToXml(xml, patches);
+const fresh = applyPatchesToXml(xml, patches).xmlString;
 
 // ── Load the committed canonical output ───────────────────────────────
 const canonical = readFileSync(PATCHED_XML_PATH, 'utf-8');
 
-// ── Compare byte-for-byte ──────────────────────────────────────────────
-if (fresh === canonical) {
+// ── Compare byte-for-byte (EOL-normalizado) ────────────────────────────
+// Con core.autocrlf=true (Windows) el checkout puede traer CRLF en el
+// working tree mientras el blob git es LF; comparamos sobre LF para que
+// la regresión sea estable entre plataformas.
+const eol = (s) => s.replace(/\r\n/g, '\n');
+const freshN = eol(fresh);
+const canonicalN = eol(canonical);
+
+if (freshN === canonicalN) {
   console.log('OK: fresh output matches committed canonical byte-for-byte');
   console.log(`(${fresh.length} bytes, ${patches.length} patches, ${new Set(patches.flatMap(p => p.blocks)).size} block keys)`);
   process.exit(0);

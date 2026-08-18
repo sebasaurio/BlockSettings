@@ -7,6 +7,9 @@
 //   curl -X POST https://blocksettings.vercel.app/api/calibrate/preview \
 //     -H 'content-type: application/json' \
 //     -d '{"sym":"USDJPY","tf":"M15","strategy":"swing","kit":"reversion"}'
+//
+// Handler delgado: pipeline compartida en api/lib/pipeline.mjs, HTTP helpers
+// en api/lib/http.mjs.
 
 import {
   TF_OPTIONS,
@@ -14,57 +17,15 @@ import {
   KITS,
   IND_NAME,
   INDICATORS,
-  computeRanges,
-  applyDynamicSteps,
-  applyConstrainers,
-  buildPatchList,
-  applyPatchesToXml,
-  extractZipEntry,
-  classifySym,
-  parseDefaultParams,
   BASE_VOL,
   BASE_VMUL,
   parseCalibrateInput,
   validateCalibrateInput,
 } from '../../data/bsg-core.mjs';
+import { runCalibration } from '../lib/pipeline.mjs';
+import { readParams, corsHeaders, jsonError } from '../lib/http.mjs';
 
 export const config = { runtime: 'edge' };
-
-let _sqbCache = null;
-let _sqbFetchPromise = null;
-
-async function loadTemplateSqb(requestUrl) {
-  if (_sqbCache) return _sqbCache;
-  if (_sqbFetchPromise) return _sqbFetchPromise;
-  const templateUrl = new URL('/BlockSettings.zip', requestUrl).toString();
-  _sqbFetchPromise = fetch(templateUrl).then(async (r) => {
-    if (!r.ok) throw new Error(`Failed to fetch template: ${r.status}`);
-    const buf = await r.arrayBuffer();
-    _sqbCache = new Uint8Array(buf);
-    return _sqbCache;
-  });
-  return _sqbFetchPromise;
-}
-
-async function readParams(req) {
-  const url = new URL(req.url);
-  if (req.method.toUpperCase() === 'GET') return Object.fromEntries(url.searchParams);
-  const ct = req.headers.get('content-type') || '';
-  if (ct.includes('application/json')) return req.json();
-  if (ct.includes('application/x-www-form-urlencoded')) {
-    return Object.fromEntries(new URLSearchParams(await req.text()));
-  }
-  try { return await req.json(); } catch (_) { return Object.fromEntries(url.searchParams); }
-}
-
-function corsHeaders(extra = {}) {
-  return {
-    'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'content-type',
-    ...extra,
-  };
-}
 
 export default async function handler(req) {
   if (req.method === 'OPTIONS') {
@@ -79,47 +40,10 @@ export default async function handler(req) {
   const errors = validateCalibrateInput(input);
   if (errors.length) return jsonError(400, 'validation failed', errors.join('; '));
 
-  const tfMins = TF_OPTIONS.find(o => o.label === input.tf).mins;
-  const strategyMult = STRATEGY_MODES[input.strategy].mult;
-  const assetType = classifySym(input.sym, null);
-
-  const ranges = computeRanges(tfMins, assetType, input.dailyVol || 0, strategyMult);
-  applyDynamicSteps(ranges);
-  applyConstrainers(ranges);
-
-  const patches = buildPatchList(ranges, input.kit);
-
-  // Defaults from template
-  let defaults = {};
-  let xmlText = '';
-  let patchedXml = '';
-  let patchSummary = { total: 0, byIndicator: {}, changed: 0, unchanged: 0 };
-  try {
-    const sqbBytes = await loadTemplateSqb(req.url);
-    const entry = await extractZipEntry(sqbBytes);
-    xmlText = new TextDecoder().decode(entry.raw);
-    defaults = parseDefaultParams(xmlText);
-    patchedXml = applyPatchesToXml(xmlText, patches);
-
-    // Build per-indicator and changed-vs-default stats
-    const changedBlocks = new Set();
-    for (const p of patches) {
-      patchSummary.byIndicator[p.indKey] = (patchSummary.byIndicator[p.indKey] || 0) + 1;
-      for (const b of p.blocks) {
-        const def = defaults[b]?.[p.param];
-        if (!def) continue;
-        if (String(def.min) !== String(p.range.min)
-         || String(def.max) !== String(p.range.max)
-         || String(def.step) !== String(p.range.step)) {
-          changedBlocks.add(b);
-        }
-      }
-    }
-    patchSummary.changed = changedBlocks.size;
-    patchSummary.unchanged = patches.reduce((acc, p) => acc + p.blocks.length, 0) - changedBlocks.size;
-  } catch (_) {
-    // Defaults are best-effort; the calibrated ranges are still useful.
-  }
+  const {
+    tfMins, strategyMult, assetType, ranges, patches,
+    xmlText, patchedXml, defaults, patchSummary,
+  } = await runCalibration(input, { requestUrl: req.url });
 
   // Enrich patches with default comparison so AI can audit in one shot
   const enrichedPatches = patches.map(p => {
@@ -236,11 +160,4 @@ function tfLabelToMins(label) {
   const [, unit, n] = m;
   const mult = { M: 1, W: 10080, H: 60, D: 1440 }[unit];
   return Number(n) * mult;
-}
-
-function jsonError(status, error, detail) {
-  return new Response(JSON.stringify({ error, detail }), {
-    status,
-    headers: corsHeaders({ 'content-type': 'application/json' }),
-  });
 }

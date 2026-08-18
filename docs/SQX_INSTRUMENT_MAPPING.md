@@ -1,6 +1,6 @@
 # `SQX_MAPPER` — mapeo MT5 → formulario "Add Instrument" de SQX
 
-Documenta **cómo y por qué** `data/sqx-mapper.js` convierte las propiedades del
+Documenta **cómo y por qué** `data/sqx-mapper.mjs` convierte las propiedades del
 símbolo de MetaTrader 5 (`Symbol,Type,Property,Value` del CSV que genera
 `SymbolSpecificationsToCSV.mq5`) a los campos del formulario *Add Instrument* de
 StrategyQuant X.

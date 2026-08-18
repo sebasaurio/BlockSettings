@@ -19,11 +19,12 @@ un `.sqb` parcheado listo para importarlo en SQX.
 > 🤖 **Para IAs (y cualquier mantenedor):** antes de tocar la lógica de
 > calibración, leer [`docs/RANGOS_CALIBRACION.md`](docs/RANGOS_CALIBRACION.md)
 > (fórmulas de rangos, escalas y cálculos) y [`docs/INDICATORS.md`](docs/INDICATORS.md)
-> (catálogo de bloques). La lógica vive **triplicada** en `data/bsg-core.mjs`
-> (API), `index.html` (browser) y `tests/lib_bsg.mjs` (tests) — cualquier
-> cambio de cálculo se replica en las tres copias, se valida con
-> `node tests/test_core_parity.mjs` y, si cambia la salida, se regenera el
-> canonical con `node tests/regression_patched_xml.mjs --update`.
+> (catálogo de bloques). La lógica vive en **una sola fuente**: `data/bsg-core/`
+> (módulos ESM) + `data/bsg-data.mjs` (catálogo). El browser consume el bundle
+> generado `data/dist/bsg-core.js` — tras cualquier cambio ejecutar
+> `node tools/build-dist.mjs` y validar con `node tests/test_core_parity.mjs`.
+> Si cambia la salida, se regenera el canonical con
+> `node tests/regression_patched_xml.mjs --update`.
 
 ## Símbolos disponibles (83 en total)
 
@@ -366,13 +367,14 @@ curl -X POST https://blocksettings.vercel.app/api/calibrate/preview \
 ### Tests de la API
 
 ```bash
-node tests/test_core_parity.mjs   # 774 assertions: bsg-core ≡ lib_bsg.mjs
-node tests/test_api_handlers.mjs  # parse + validate + build + SHA256
+node tests/test_core_parity.mjs   # ~2100 assertions: dist generado ≡ fuentes ESM
+node tests/test_api_handlers.mjs  # pipeline compartida: parse + validate + build + SHA256
 ```
 
-El primer test detecta drift entre `data/bsg-core.mjs` (el módulo que
-importan los handlers) y `tests/lib_bsg.mjs` (la copia que usan los tests).
-Si pasa, la API produce los mismos rangos que el resto del proyecto.
+El primer test verifica que `data/dist/bsg-core.js` (el bundle que carga el
+browser) está al día (`tools/build-dist.mjs --check`) y produce los mismos
+rangos que las fuentes ESM que importan los handlers. Si pasa, browser y API
+calibran idéntico.
 
 > ⚠️ Si cambiás la lógica de calibración a propósito, regenerá el canonical
 > con `node tests/regression_patched_xml.mjs --update` y revisá el diff antes

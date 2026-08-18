@@ -7,8 +7,8 @@ import {
   extractZipEntry,
   buildZip,
   applyPatchesToXml,
+  buildPatchList,
 } from '../data/bsg-core.mjs';
-import { INDICATORS } from '../data/bsg-data.mjs';
 
 // Rango de prueba USDJPY M15 day
 const r = {
@@ -31,26 +31,6 @@ const r = {
   laguerre: { gamma: { min: 0.5, max: 0.9, step: 0.05 } },
 };
 
-function buildPatchListLocal(r, kitKey = null) {
-  const patches = [];
-  const kits = kitKey === null ? null : (Array.isArray(kitKey) ? kitKey : [kitKey]);
-  for (const [ik, ind] of Object.entries(INDICATORS)) {
-    if (kits && !kits.some(k => (ind.kit || []).includes(k))) continue;
-    for (const [pkey, pspec] of Object.entries(ind.params)) {
-      const range = typeof pspec.range === 'function'
-        ? pspec.range(r)
-        : (() => { const parts = pspec.range.split('.'); return r[parts[0]]?.[parts[1]]; })();
-      if (!range || range.min == null || range.max == null) continue;
-      patches.push({
-        indKey: ik, label: ind.label,
-        blocks: pspec.blocks || ind.blocks,
-        param: pkey, range,
-      });
-    }
-  }
-  return patches;
-}
-
 // --- Reproduce the flow ---
 console.log('━━━ download() reproduction ━━━');
 const zipBytes = await readFile('./BlockSettings.zip');
@@ -60,7 +40,7 @@ const { filename, raw } = await extractZipEntry(zipBytes);
 const xmlString = new TextDecoder('utf-8').decode(raw);
 console.log('config.xml entry:', filename, '— raw size:', raw.length);
 
-const patches = buildPatchListLocal(r, null);
+const patches = buildPatchList(r, null);
 console.log('patches generated:', patches.length, '(blocks touched:', new Set(patches.flatMap(p=>p.blocks)).size, ')');
 
 // Sanity: list patch.indKey distribution
@@ -71,9 +51,9 @@ for (const [k,v] of Object.entries(byInd).sort()) console.log(`  ${k}: ${v}`);
 
 let modXml;
 try {
-  // bsg-core.mjs's applyPatchesToXml returns a string (the wrapper in
-  // index.html returns { xmlString, doc } but the regex path is identical).
-  modXml = applyPatchesToXml(xmlString, patches);
+  // bsg-core.mjs's applyPatchesToXml devuelve { xmlString, doc } (DOM-first
+  // en browser, regex fallback en Node/Edge). Usamos .xmlString.
+  modXml = applyPatchesToXml(xmlString, patches).xmlString;
   console.log('\n[OK] applyPatchesToXml returned. xmlString diff:', modXml.length - xmlString.length, 'bytes');
 } catch (e) {
   console.log('\n[FAIL] applyPatchesToXml threw:', e.message);
@@ -83,8 +63,8 @@ try {
 const modResult = { xmlString: modXml, doc: null };
 
 // Replicate the browser-side validation: fetch defaults + check post-patch
-// We can't import validatePatchedDoc (it's defined inline in index.html),
-// but we can do the equivalent checks here.
+// (validatePatchedDoc vive en data/bsg-core/validate.mjs; aquí hacemos las
+// comprobaciones equivalentes sobre el branch regex).
 const issues = [];
 const SENTINELS = new Set(['-1000001','-1000002','-1000003','-1000004']);
 const isNum = v => v != null && v !== '' && !isNaN(parseFloat(v)) && isFinite(v);

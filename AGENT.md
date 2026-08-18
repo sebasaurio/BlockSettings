@@ -51,7 +51,7 @@ flowchart TB
         direction TB
         UI["UI: Selectores, Tabla de Rangos, Preview XML, Presets"]
         COMPOSABLES["Composables modulares:<br/>useConfig · useCalibration · useAssetData<br/>useHistory · useOverrides · useTable<br/>useDownload · usePresets · usePreview<br/>useSqxSpecs · useUI · useTheme"]
-        ESM_IMPORT["Import ESM directo:<br/>data/bsg-data.mjs · data/bsg-core.mjs"]
+        ESM_IMPORT["Scripts clásicos (zero build runtime):<br/>data/dist/bsg-core.js → window.BSG_CORE<br/>data/dist/sqx-mapper.js → window.SQX_MAPPER"]
     end
 
     subgraph VERCEL["☁️ Vercel Edge Functions (runtime: 'edge')"]
@@ -62,11 +62,11 @@ flowchart TB
     end
 
     subgraph DATA_LAYER["📦 Capa de Datos (data/)"]
-        BSG_DATA_MJS["bsg-data.mjs<br/>(SSOT — ESM)"]
-        BSG_DATA_JS["bsg-data.js<br/>(IIFE → window.BSG_DATA)"]
-        BSG_CORE["bsg-core.mjs<br/>(Motor: calibración + ZIP + SHA)"]
-        SQX_MAPPER_JS["sqx-mapper.js<br/>(MT5 → SQX Mapper)"]
-        SQX_MAPPER_MJS["sqx-mapper.mjs<br/>(ESM Bridge via createRequire)"]
+        BSG_DATA_MJS["bsg-data.mjs<br/>(SSOT — catálogo declarativo ESM)"]
+        BSG_CORE_DIR["bsg-core/<br/>symbols · ranges · sltp · patch-list ·<br/>xml-patcher · validate · zip · crypto ·<br/>input · sqb · vol-regime + barrel index.mjs"]
+        BSG_CORE_SHIM["bsg-core.mjs<br/>(shim: re-export del barrel)"]
+        SQX_MAPPER_MJS["sqx-mapper.mjs<br/>(SSOT — ESM puro)"]
+        DIST_DIR["dist/<br/>bsg-core.js · sqx-mapper.js<br/>(IIFE GENERADOS por tools/build-dist.mjs)"]
     end
 
     subgraph EXTERNAL["🌍 Externo"]
@@ -75,18 +75,19 @@ flowchart TB
     end
 
     UI --> COMPOSABLES
-    COMPOSABLES -->|"calibración local (fallback)"| ESM_IMPORT
+    COMPOSABLES -->|"calibración local (window.BSG_CORE)"| ESM_IMPORT
     COMPOSABLES -->|"fetch API"| API_CALIBRATE
     COMPOSABLES -->|"fetch config"| API_CONFIG
     COMPOSABLES -->|"fetch datos mercado"| YAHOO_PROXY
 
-    ESM_IMPORT --> BSG_CORE
-    ESM_IMPORT --> BSG_DATA_MJS
+    ESM_IMPORT --> DIST_DIR
+    DIST_DIR -->|"generado por"| BSG_CORE_DIR
+    DIST_DIR -->|"generado por"| SQX_MAPPER_MJS
 
     API_CONFIG -.->|"lee BSG_PROXY_MODE"| ENV["process.env"]
-    API_CALIBRATE --> BSG_CORE
+    API_CALIBRATE --> BSG_CORE_SHIM
     API_CALIBRATE --> BSG_DATA_MJS
-    API_PREVIEW --> BSG_CORE
+    API_PREVIEW --> BSG_CORE_SHIM
     API_PREVIEW --> BSG_DATA_MJS
     YAHOO_PROXY -->|"proxy con whitelist"| YAHOO
 
@@ -145,22 +146,22 @@ $$\text{effMult} = \text{tfMult}(m) \times \text{volMult}(\sigma) \times \text{s
 
 | Aspecto | Detalle |
 |---------|---------|
-| **Decisión** | `bsg-core.mjs` usa exclusivamente Web Standard APIs: `CompressionStream`, `DecompressionStream`, `crypto.subtle`, `TextEncoder`, `TextDecoder`, `Response`, `fetch` |
+| **Decisión** | `data/bsg-core/*.mjs` usa exclusivamente Web Standard APIs: `CompressionStream`, `DecompressionStream`, `crypto.subtle`, `TextEncoder`, `TextDecoder`, `Response`, `fetch` |
 | **Problema que resuelve** | El mismo módulo ejecuta idénticamente en Browser, Node.js y Vercel Edge sin polyfills. |
 | **Trade-off** | APIs más verbosas que las de Node.js. Compresión/descompresión ZIP implementada manualmente. |
-| **Invariante** | `bsg-core.mjs` NUNCA debe importar APIs específicas de Node.js (`node:fs`, `node:zlib`, etc.) ni APIs específicas de browser (`document`, `window`). |
+| **Invariante** | `data/bsg-core/*.mjs` NUNCA debe importar APIs específicas de Node.js (`node:fs`, `node:zlib`, etc.) ni APIs específicas de browser (`document`, `window`). |
 
-#### Decisión 4: Dual-Module Pattern (IIFE/UMD + ESM)
+#### Decisión 4: Dist Generado (fuente ESM única + IIFE commiteado)
 
 | Aspecto | Detalle |
 |---------|---------|
-| **Decisión** | `bsg-data.mjs` es la SSOT (ESM). `bsg-data.js` es un wrapper IIFE que asigna `window.BSG_DATA` (browser) o `module.exports` (Node CJS). Similarmente `sqx-mapper.js` (IIFE) y `sqx-mapper.mjs` (ESM bridge via `createRequire`). |
-| **Problema que resuelve** | Los edge functions y el `<script>` tag del HTML necesitan formatos distintos al ESM. |
-| **Trade-off** | Duplicación parcial de código. Riesgo de divergencia entre versiones. |
-| **Invariante** | **Toda modificación a un módulo DEBE replicarse en su contraparte.** El test `test_core_parity.mjs` verifica esta paridad con **774 assertions**. |
+| **Decisión** | Las fuentes ESM (`data/bsg-core/` + `data/bsg-data.mjs`, `data/sqx-mapper.mjs`) son la SSOT. Los bundles browser (`data/dist/bsg-core.js` → `window.BSG_CORE` + `window.BSG_DATA`, `data/dist/sqx-mapper.js` → `window.SQX_MAPPER`) se GENERAN con `node tools/build-dist.mjs` (esbuild, devDependency) y se commitean. |
+| **Problema que resuelve** | Elimina el drift por copias manuales (antes: `bsg-data.js`, copias en `index.html`, `lib_bsg.mjs`, etc.). Un cambio en la fuente = un `node tools/build-dist.mjs`. El frontend sigue sin build step de runtime (los dist son scripts clásicos, compatibles con file://). |
+| **Trade-off** | `esbuild` como devDependency + un paso de regeneración en dev. |
+| **Invariante** | **NUNCA editar `data/dist/*.js` a mano.** `test_core_parity.mjs` falla si el dist commiteado no coincide con la fuente (vía `tools/build-dist.mjs --check`).
 
 > [!CAUTION]
-> **Romper la paridad entre módulos es el error más peligroso posible en este proyecto.** Si se modifica `bsg-data.mjs` sin actualizar `bsg-data.js`, la calibración producirá resultados distintos en browser vs API. El test `test_core_parity.mjs` DEBE pasar siempre.
+> **Generar dist desactualizado o editar el dist a mano es el error más peligroso posible en este proyecto.** Si se modifica `data/bsg-core/*` sin regenerar `data/dist/bsg-core.js`, la calibración producirá resultados distintos en browser vs API. El test `test_core_parity.mjs` DEBE pasar siempre (verifica dist-vs-fuente con ~2100 assertions).
 
 #### Decisión 5: Data-Driven Calibration
 
@@ -169,16 +170,16 @@ $$\text{effMult} = \text{tfMult}(m) \times \text{volMult}(\sigma) \times \text{s
 | **Decisión** | La lógica de calibración está dirigida por tablas declarativas (`INDICATORS`, `KITS`, `STRATEGY_MODES`, `BLOCK_CATALOG`). Los rangos se definen como strings de ruta (`'rsi.period'`) o funciones puras (`(r) => ({ min, max, step })`). |
 | **Problema que resuelve** | Agregar un indicador = agregar una entrada declarativa. No se escribe nueva lógica de calibración. |
 | **Trade-off** | Requiere disciplina para mantener las tablas sincronizadas con SQX real. |
-| **Invariante** | Todo nuevo indicador/bloque DEBE definirse en `INDICATORS` con su mapeo `blocks → params → range`. Nunca hardcodear lógica para un indicador específico en `bsg-core.mjs`. |
+| **Invariante** | Todo nuevo indicador/bloque DEBE definirse en `INDICATORS` con su mapeo `blocks → params → range`. Nunca hardcodear lógica para un indicador específico en `data/bsg-core/`. |
 
 #### Decisión 6: Zero-Dependency Philosophy
 
 | Aspecto | Detalle |
 |---------|---------|
-| **Decisión** | Cero dependencias npm de runtime. ZIP vía `CompressionStream`/`DecompressionStream` + CRC32 manual. XML vía regex y `DOMParser`. |
+| **Decisión** | Cero dependencias npm de runtime. ZIP vía `CompressionStream`/`DecompressionStream` + CRC32 manual. XML vía `DOMParser` (browser) con fallback regex (Node/Edge). |
 | **Problema que resuelve** | Supply-chain risk = 0. Reproducibilidad absoluta. Sin `node_modules` bloat en producción. |
-| **Trade-off** | Parsing XML con regex (frágil si la estructura cambia). Sin framework de testing formal. |
-| **Invariante** | NO agregar dependencias npm de runtime. Solo `devDependencies` para Playwright. |
+| **Trade-off** | Parsing XML con regex en el fallback (frágil si la estructura cambia). Sin framework de testing formal. |
+| **Invariante** | NO agregar dependencias npm de runtime. Solo `devDependencies`: `@playwright/test` (E2E) y `esbuild` (generación de `data/dist/`). |
 
 ---
 
@@ -208,12 +209,16 @@ BlockSettings/
 │   ├── config.js                 #   GET /api/config → script JS que setea
 │   │                             #   window.__BSG_CONFIG__ (proxyMode)
 │   ├── calibrate.js              #   GET|POST /api/calibrate → binario .sqb
-│   │                             #   Flujo: validate → computeRanges → patchXml
-│   │                             #   → buildSqb → Response(application/zip)
+│   │                             #   Handler delgado: input → runCalibration →
+│   │                             #   assembleSqb → Response(application/zip)
 │   │                             #   Headers: x-sqb-sha256, x-sqb-sym, x-sqb-tf
 │   ├── yahoo.js                  #   GET /api/yahoo?url=... → Proxy Yahoo Finance
 │   │                             #   Whitelist: query1/query2.finance.yahoo.com
 │   │                             #   Retorna 403 si host no permitido
+│   ├── lib/                      #   Helpers compartidos por los handlers
+│   │   ├── http.mjs              #     readParams, corsHeaders, jsonError
+│   │   ├── template.mjs          #     loadTemplateSqb (cache por worker)
+│   │   └── pipeline.mjs          #     runCalibration, assembleSqb
 │   └── calibrate/
 │       └── preview.js            #   GET|POST /api/calibrate/preview → JSON
 │                                 #   Mismos params que calibrate, retorna:
@@ -222,19 +227,29 @@ BlockSettings/
 │                                 #   Compara calibrado vs defaults del template
 │
 ├── data/                         # ── CAPA DE DATOS Y DOMINIO ──
-│   ├── bsg-core.mjs              #   🧠 CORE: Motor de calibración ESM puro
-│   │                             #   Cross-runtime (Browser, Node, Edge)
-│   │                             #   Exporta: computeRanges, applyDynamicSteps,
-│   │                             #   applyConstrainers, buildPatchList,
-│   │                             #   applyPatchesToXml, extractZipEntry,
-│   │                             #   buildSqb, buildZip, sha256Hex,
-│   │                             #   computeVolRegime, toYahooSym, classifySym,
-│   │                             #   computeWilderAtr, computeSltpRanges,
-│   │                             #   parseCalibrateInput, validateCalibrateInput,
-│   │                             #   parseDefaultParams, pipSizeFor,
-│   │                             #   resolveRange, fmtDefVal
-│   │                             #   Re-exporta: INDICATORS, KITS, SYMBOL_LIST,
-│   │                             #   TF_OPTIONS, STRATEGY_MODES, TYPE_NAMES, IND_NAME
+│   ├── bsg-core/                 #   🧠 CORE MODULAR: fuente única de verdad
+│   │   ├── index.mjs             #     Barrel: re-exporta todos los submódulos
+│   │   │                         #     + constantes de bsg-data.mjs
+│   │   ├── symbols.mjs           #     FUTURES_MAP/INDEX_MAP/COMM_MAP,
+│   │   │                         #     toYahooSym, classifySym, pipSizeFor
+│   │   ├── ranges.mjs            #     computeRanges, tfMult, niceStep,
+│   │   │                         #     applyDynamicSteps/applyConstrainers
+│   │   │                         #     (PURAS: devuelven copia), normalizeRanges
+│   │   ├── sltp.mjs              #     SL/TP: computeSltpRanges, computeWilderAtr,
+│   │   │                         #     resampleBars, sltpIntervalFor,
+│   │   │                         #     recommendSltpProfile, REF_PRICE, perfiles
+│   │   ├── patch-list.mjs        #     buildPatchList, resolveRange, fmtDefVal
+│   │   ├── xml-patcher.mjs       #     applyPatchesToXml (DOM-first, regex
+│   │   │                         #     fallback → { xmlString, doc }),
+│   │   │                         #     applyPatchesToXmlRegex, parseDefaultParams
+│   │   ├── validate.mjs          #     validatePatchedDoc, validatePatchedString
+│   │   ├── zip.mjs               #     extractZipEntry, buildZip (Web Standards)
+│   │   ├── crypto.mjs            #     sha256Hex (Web Crypto)
+│   │   ├── input.mjs             #     parseCalibrateInput, validateCalibrateInput
+│   │   ├── vol-regime.mjs        #     computeVolRegime
+│   │   └── sqb.mjs               #     buildSqb (ensamblado ZIP final)
+│   │
+│   ├── bsg-core.mjs              #   🔗 Shim de compat: export * del barrel
 │   │
 │   ├── bsg-data.mjs              #   📊 SSOT: Definiciones declarativas (ESM)
 │   │                             #   SYMBOL_LIST (83 símbolos en 7 categorías),
@@ -243,18 +258,16 @@ BlockSettings/
 │   │                             #   KITS (trend/reversion/breakout/volatility),
 │   │                             #   BLOCK_CATALOG, TYPE_NAMES, IND_NAME
 │   │
-│   ├── bsg-data.js               #   📊 IIFE wrapper → window.BSG_DATA || module.exports
-│   │                             #   Réplica de bsg-data.mjs para <script> tag
-│   │                             #   Self-initializing (llena KITS.indicatorKeys)
-│   │
-│   ├── sqx-mapper.js             #   🗺️  MT5 → SQX Mapper (IIFE)
+│   ├── sqx-mapper.mjs            #   🗺️  MT5 → SQX Mapper (fuente ESM)
 │   │                             #   parseCsv, cleanInstrument, mapSymbolToSqx,
 │   │                             #   mapDataType, convertToUSD, fmtJavaDouble,
-│   │                             #   buildInstrumentsXml, SWAP_TYPE_BY_MODE,
-│   │                             #   DATATYPE_XML_INT, SQX_FIELDS
+│   │                             #   buildInstrumentsXml, DATATYPE_XML_INT,
+│   │                             #   COMMISSIONS_XML, SQX_FIELDS
 │   │
-│   └── sqx-mapper.mjs            #   🗺️  ESM Bridge (createRequire → sqx-mapper.js)
-│                                 #   Re-exports nombrados para tests ESM
+│   └── dist/                     #   📦 GENERADOS (nunca editar a mano)
+│       ├── bsg-core.js           #   IIFE → window.BSG_CORE + window.BSG_DATA
+│       └── sqx-mapper.js         #   IIFE → window.SQX_MAPPER
+│                                 #   Regenerar: node tools/build-dist.mjs
 │
 ├── extracted/                    # ── ARTEFACTOS XML DE REFERENCIA ──
 │   ├── config.xml                #   Template XML base del AlgoWizard (2.2 MB)
@@ -270,16 +283,20 @@ BlockSettings/
 │                                 #   generación de Instruments.xml
 │
 ├── tools/                        # ── HERRAMIENTAS CLI ──
-│   └── sqb.mjs                   #   CLI Node.js: info, unpack, pack, diff, validate
-│                                 #   Importa: bsg-core.mjs (extractZipEntry, buildZip)
-│                                 #   Importa: bsg-data.mjs (INDICATORS, BLOCK_CATALOG)
-│                                 #   Salida coloreada ANSI. process.exit(1) si falla.
+│   ├── sqb.mjs                   #   CLI Node.js: info, unpack, pack, diff, validate
+│   │                             #   Importa: bsg-core.mjs (extractZipEntry, buildZip)
+│   │                             #   Importa: bsg-data.mjs (INDICATORS, BLOCK_CATALOG)
+│   │                             #   Salida coloreada ANSI. process.exit(1) si falla.
+│   └── build-dist.mjs            #   Genera data/dist/*.js desde las fuentes ESM
+│                                 #   (esbuild). --check falla si el dist no está
+│                                 #   al día. Es el guard de drift del proyecto.
 │
 └── tests/                        # ── TESTING ──
     ├── README.md                 #   Guía: ejecución, tabla cobertura, agregar tests
-    ├── lib_bsg.mjs               #   Réplica/re-export de la lógica central para tests
-    │                             #   Mantiene anotaciones con nº de línea del HTML
-    │                             #   para auditar drift (desalineación)
+    ├── run_tests.mjs             #   Runner npm test (ejecuta todos los test_*.mjs)
+    ├── lib_bsg.mjs               #   Re-export del core (data/bsg-core.mjs) +
+    │                             #   fixtures (paths XML) + yahoo-cache backend
+    │                             #   inyectable. YA NO hay copias de lógica aquí.
     │
     │   ── Tests Unitarios ──
     ├── test_constrainers.mjs     #   constrainRange(): Stoch D≤K, MACD slow>fast,
@@ -303,8 +320,9 @@ BlockSettings/
     ├── test_sltp_ranges.mjs      #   Rangos SL/TP: múltiples instrumentos y TFs (12KB)
     │
     │   ── Tests de Integración ──
-    ├── test_core_parity.mjs      #   ⚠️ CRÍTICO: 774 assertions de paridad
-    │                             #   bsg-core.mjs ↔ lib_bsg.mjs
+    ├── test_core_parity.mjs      #   ⚠️ CRÍTICO: ~2100 assertions de paridad
+    │                             #   dist generado ↔ fuentes ESM (build-dist --check
+    │                             #   + ejecución del dist en vm sandbox)
     ├── test_api_handlers.mjs     #   Edge Functions: /api/calibrate + /api/calibrate/preview
     │                             #   Parsing params, headers, SHA-256 del ZIP
     ├── test_dom_parser_branch.mjs #   Parser DOM/XML: ramas de decisión (17KB)
@@ -331,13 +349,14 @@ BlockSettings/
 
 | Capa | Carpeta | Responsabilidad | Qué NO debe hacer |
 |------|---------|-----------------|-------------------|
-| **Presentación** | `index.html`, `bsg-styles.css` | UI reactiva (Vue 3), estado local (`localStorage`), composables, interacción usuario | NO contener lógica de calibración (delegar a `data/bsg-core.mjs`) |
-| **API Edge** | `api/` | Endpoints HTTP Edge, validación de request, orquestación, proxy Yahoo | NO contener lógica de negocio. NO usar APIs Node.js (`fs`, `require`) |
-| **Dominio/Core** | `data/bsg-core.mjs` | Lógica de calibración pura, ZIP, SHA, cálculos numéricos | NO hacer I/O platform-specific. Solo Web Standard APIs. |
-| **Datos** | `data/bsg-data.*` | Definiciones declarativas de bloques, indicadores, kits, símbolos | NO contener lógica de procesamiento |
-| **Mapeo** | `data/sqx-mapper.*` | Conversión MT5 → SQX, especificaciones de instrumentos | NO mezclar con lógica de calibración |
+| **Presentación** | `index.html`, `bsg-styles.css` | UI reactiva (Vue 3), estado local (`localStorage`), composables, interacción usuario | NO contener lógica de calibración (consumir `window.BSG_CORE` desde `data/dist/bsg-core.js`) |
+| **API Edge** | `api/` | Endpoints HTTP Edge, validación de request, orquestación, proxy Yahoo | NO contener lógica de negocio (va en `api/lib/` y `data/bsg-core/`). NO usar APIs Node.js (`fs`, `require`) |
+| **Dominio/Core** | `data/bsg-core/` | Lógica de calibración pura (funciones), ZIP, SHA, cálculos numéricos | NO hacer I/O platform-specific. Solo Web Standard APIs. |
+| **Datos** | `data/bsg-data.mjs` | Definiciones declarativas de bloques, indicadores, kits, símbolos | NO contener lógica de procesamiento |
+| **Mapeo** | `data/sqx-mapper.mjs` | Conversión MT5 → SQX, especificaciones de instrumentos | NO mezclar con lógica de calibración |
+| **Dist** | `data/dist/` | IIFE generados por `tools/build-dist.mjs` para `<script>` clásico | NUNCA editar a mano |
 | **Artefactos** | `extracted/` | Template XML base + snapshot de regresión | NO modificar manualmente |
-| **Herramientas** | `tools/` | CLI para manipulación de archivos .sqb | Puede usar Node.js APIs (no es edge) |
+| **Herramientas** | `tools/` | CLI para manipulación de archivos .sqb + generador de dist | Puede usar Node.js APIs (no es edge) |
 
 ---
 
@@ -349,8 +368,9 @@ BlockSettings/
 
 | Elemento | Convención | Ejemplo |
 |----------|-----------|---------|
-| Archivos de datos ESM | `kebab-case.mjs` | `bsg-core.mjs`, `bsg-data.mjs` |
-| Archivos de datos IIFE/UMD | `kebab-case.js` | `bsg-data.js`, `sqx-mapper.js` |
+| Archivos de datos ESM | `kebab-case.mjs` | `bsg-core.mjs` (shim), `bsg-data.mjs`, `sqx-mapper.mjs` |
+| Submódulos del core | `bsg-core/<kebab-case>.mjs` | `ranges.mjs`, `sltp.mjs`, `xml-patcher.mjs` |
+| Dist generados (browser) | `dist/<kebab-case>.js` | `dist/bsg-core.js`, `dist/sqx-mapper.js` |
 | Archivos de test | `test_snake_case.mjs` | `test_constrainers.mjs` |
 | Helpers de test | `lib_snake_case.mjs` | `lib_bsg.mjs` |
 | Funciones exportadas | `camelCase` | `computeRanges()`, `toYahooSym()` |
@@ -363,22 +383,24 @@ BlockSettings/
 #### Estilo de Código
 
 - **JavaScript puro.** Sin TypeScript. Tipos documentados en JSDoc/comentarios.
-- **`const` por defecto**, `let` solo cuando la reasignación es necesaria. `var` **prohibido**.
+- **`const` por defecto**, `let` solo cuando la reasignación es necesaria. `var` **prohibido** (en fuentes; el dist generado lo usa internamente).
 - **Template literals** para strings dinámicos, comillas simples para strings estáticos.
 - **Arrow functions** para callbacks, `function` para funciones nombradas exportadas.
 - **Destructuring** para extraer propiedades de objetos y parámetros.
-- **ESM puro** en `data/*.mjs` y `tests/*.mjs`. IIFE en `data/*.js`.
+- **ESM puro** en `data/*.mjs` y `tests/*.mjs`. Los únicos scripts clásicos del navegador son `data/dist/*.js` (generados, no editar).
 
 ### 4.2 Invariantes del Sistema
 
 > [!WARNING]
 > Las siguientes invariantes NUNCA deben violarse. Si una modificación requiere romper una invariante, se debe rediseñar la solución.
 
-1. **Paridad entre módulos obligatoria:** Toda modificación a `bsg-data.mjs` DEBE replicarse en `bsg-data.js`. Toda modificación a `sqx-mapper.js` debe reflejarse en `sqx-mapper.mjs`. `test_core_parity.mjs` (774 assertions) DEBE pasar siempre. `lib_bsg.mjs` mantiene anotaciones de número de línea del HTML para detectar drift.
+1. **Dist generado siempre al día:** Toda modificación a `data/bsg-core/*.mjs`, `data/bsg-data.mjs` o `data/sqx-mapper.mjs` DEBE regenerar `data/dist/*.js` con `node tools/build-dist.mjs` y commitear el resultado. `test_core_parity.mjs` (~2100 assertions) DEBE pasar siempre. NUNCA editar `data/dist/*.js` a mano.
 
-2. **Cross-runtime purity en `bsg-core.mjs`:** Solo Web Standard APIs. NO `node:fs`, `node:zlib`, `require()`, `document`, `window`. Debe ejecutar idénticamente en Browser, Node.js ≥ 18 y Vercel Edge.
+2. **Cross-runtime purity en `data/bsg-core/*.mjs`:** Solo Web Standard APIs. NO `node:fs`, `node:zlib`, `require()`, `document`, `window`. Debe ejecutar idénticamente en Browser, Node.js ≥ 18 y Vercel Edge.
 
 3. **Edge Functions stateless:** Los handlers en `api/` NO deben depender de estado mutable entre invocaciones. Excepción documentada: `_sqbCache` (caché en memoria worker-level para el template ZIP, se regenera por cold start del edge worker).
+
+4. **Funciones puras en el core:** `applyDynamicSteps()`, `applyConstrainers()` y `applyPatchesToXml()` devuelven valores nuevos (o `{ xmlString, doc }`) — NUNCA mutan sus inputs. `normalizeRanges()` es la composición canónica `applyConstrainers(applyDynamicSteps(r))`.
 
 4. **`applyConstrainers()` postcondiciones:** Stochastic %D ≤ %K. MACD slow > fast. Ichimoku: kijun > tenkan. KAMA: slow > fast. BB deviation > 0. PSAR step < max. Estas relaciones NUNCA deben violarse en el output.
 
@@ -386,7 +408,7 @@ BlockSettings/
 
 6. **Templates XML inmutables:** `patchXml()` / `applyPatchesToXml()` SOLO modifica atributos `minValue`, `maxValue` y `step` de nodos `<Param>` existentes. NUNCA agrega ni elimina nodos XML.
 
-7. **Zero dependencias npm de runtime:** Solo `devDependencies` (Playwright). El código productivo usa exclusivamente Web Standard APIs y Node.js built-ins (solo en `tools/`).
+7. **Zero dependencias npm de runtime:** Solo `devDependencies` (Playwright + esbuild). El código productivo usa exclusivamente Web Standard APIs y Node.js built-ins (solo en `tools/`).
 
 8. **Snapshot de regresión canónico:** `extracted/USDJPY_M15_patched.xml` es la referencia byte-for-byte. Si la lógica de calibración cambia, el snapshot DEBE actualizarse explícitamente y la divergencia debe documentarse.
 
@@ -394,15 +416,15 @@ BlockSettings/
 
 | Patrón | Dónde se usa | Propósito |
 |--------|-------------|-----------|
-| **Pure Functional Pipeline** | `computeRanges → applyDynamicSteps → applyConstrainers → buildPatchList → applyPatchesToXml → buildSqb` | Transformaciones sin side effects |
-| **Cross-Runtime Web Standards** | `bsg-core.mjs` | Mismo código en Browser, Node, Edge |
+| **Pure Functional Pipeline** | `computeRanges → normalizeRanges → buildPatchList → applyPatchesToXml → buildSqb` | Transformaciones sin side effects (el core es puro) |
+| **Cross-Runtime Web Standards** | `data/bsg-core/*.mjs` | Mismo código en Browser, Node, Edge |
 | **Composable pattern (Vue 3)** | `useConfig()`, `useCalibration()`, etc. | Separación de responsabilidades sin build step |
 | **Declarative Data-Driven** | `INDICATORS`, `KITS`, `STRATEGY_MODES` | Configuración como datos, no como código |
-| **IIFE Dual Exporter** | `bsg-data.js`, `sqx-mapper.js` | `window.X` en browser, `module.exports` en Node |
-| **ESM Bridge** | `sqx-mapper.mjs` | `createRequire()` para importar CJS desde ESM |
+| **Generated Dist (IIFE)** | `data/dist/bsg-core.js`, `data/dist/sqx-mapper.js` | `window.BSG_CORE` / `window.SQX_MAPPER` para `<script>` clásico; generados por `tools/build-dist.mjs`, nunca editados a mano |
+| **Shared Handler Pipeline** | `api/lib/{http,template,pipeline}.mjs` | Helpers HTTP, cache de template y pipeline de calibración compartidos por los handlers |
 | **Proxy with Whitelist** | `api/yahoo.js` | Seguridad: solo dominios Yahoo permitidos |
 | **Progressive Enhancement** | `index.html` | Calibración local si la API no responde |
-| **Adapter** | `sqx-mapper.js` | Traducción MT5 → SQX con reglas financieras |
+| **Adapter** | `data/sqx-mapper.mjs` | Traducción MT5 → SQX con reglas financieras |
 
 ### 4.4 Antipatrones Prohibidos
 
@@ -412,9 +434,10 @@ BlockSettings/
 | Antipatrón | Por qué está prohibido | Qué hacer en su lugar |
 |-----------|----------------------|----------------------|
 | **Agregar npm dependencies de runtime** | Rompe zero-dependency. Supply-chain risk. | Implementar con Web Standard APIs |
-| **Modificar solo `.mjs` sin actualizar `.js`** (o vice versa) | Divergencia de calibración browser vs API | Actualizar ambos, correr `test_core_parity.mjs` |
-| **Lógica de negocio en `api/`** | Acopla al entorno edge, no testeable en aislamiento | Poner lógica en `data/bsg-core.mjs` |
-| **APIs de Node.js en `bsg-core.mjs`** | Rompe cross-runtime | Solo Web Standard APIs |
+| **Modificar fuentes sin regenerar `data/dist/`** | Divergencia de calibración browser vs API | `node tools/build-dist.mjs` + correr `test_core_parity.mjs` |
+| **Lógica de negocio en `api/`** | Acopla al entorno edge, no testeable en aislamiento | Poner lógica en `data/bsg-core/` o `api/lib/` |
+| **APIs de Node.js en `data/bsg-core/`** | Rompe cross-runtime | Solo Web Standard APIs |
+| **Editar `data/dist/*.js` a mano** | El dist dejaría de representar a la fuente | Editar la fuente y regenerar |
 | **APIs de Node.js en `api/*.js`** | Edge runtime no soporta `fs`, `require`, `Buffer` | Solo Web APIs: `Response`, `fetch`, `URL`, `TextDecoder` |
 | **Estado mutable global en edge handlers** | Workers se reciclan, estado no persistente | Cada handler self-contained |
 | **Manipular XML con regex ad-hoc** | Frágil, propenso a corrupción | Usar `applyPatchesToXml()` |
@@ -452,14 +475,14 @@ Al recibir una nueva especificación, crear un archivo `SPEC-XXX.md` en la raíz
 
 ### Archivos modificados
 - [ ] `data/bsg-data.mjs` — [descripción del cambio]
-- [ ] `data/bsg-data.js` — [replicar cambio IIFE]
-- [ ] `data/bsg-core.mjs` — [si cambia lógica de calibración]
+- [ ] `data/bsg-core/*.mjs` — [si cambia lógica de calibración]
+- [ ] `data/dist/*.js` — [REGENERAR: node tools/build-dist.mjs]
 - [ ] `index.html` — [si cambia UI]
 - [ ] ...
 
 ### Invariantes verificadas
-- [ ] Paridad CJS/ESM: ¿se modifican módulos duales? → Plan de sincronización
-- [ ] Cross-runtime: ¿`bsg-core.mjs` sigue usando solo Web APIs?
+- [ ] Dist al día: `node tools/build-dist.mjs --check` sale 0
+- [ ] Cross-runtime: ¿`data/bsg-core/` sigue usando solo Web APIs?
 - [ ] Template XML: ¿se mantiene estructura intacta?
 - [ ] Sentinel values: ¿se preservan -1000001..-1000004?
 - [ ] Constrainers: ¿postcondiciones siguen válidas?
@@ -475,7 +498,7 @@ Al recibir una nueva especificación, crear un archivo `SPEC-XXX.md` en la raíz
 - [ ] [Criterio 1: condición verificable]
 - [ ] [Criterio 2: condición verificable]
 - [ ] Todos los tests existentes pasan
-- [ ] `test_core_parity.mjs` pasa (774 assertions)
+- [ ] `test_core_parity.mjs` pasa (~2100 assertions)
 - [ ] `regression_patched_xml.mjs` pasa
 ```
 
@@ -519,18 +542,18 @@ Al recibir una nueva especificación, crear un archivo `SPEC-XXX.md` en la raíz
 
 #### Fase 3: Ejecución Modular
 
-**Paso 1: Capa de Datos (`data/bsg-data.*`)**
+**Paso 1: Capa de Datos (`data/bsg-data.mjs` + `data/bsg-core/`)**
 - Agregar definiciones declarativas (indicadores, bloques, símbolos).
-- Actualizar AMBOS formatos (ESM `.mjs` + IIFE `.js`).
+- Modificar solo la fuente ESM. Regenerar el dist: `node tools/build-dist.mjs`.
 - Ejecutar `node tests/test_core_parity.mjs` **inmediatamente**.
 
-**Paso 2: Capa de Dominio (`data/bsg-core.mjs`)**
-- Agregar/modificar funciones de calibración.
+**Paso 2: Capa de Dominio (`data/bsg-core/*.mjs`)**
+- Agregar/modificar funciones de calibración (puras: no mutar inputs).
 - **Solo Web Standard APIs.** Sin `require`, sin `fs`, sin `document`.
 - Ejecutar tests unitarios del módulo afectado.
 
 **Paso 3: Capa API (`api/`)**
-- Modificar handlers Edge existentes o crear nuevos.
+- Modificar handlers Edge existentes o crear nuevos (reusar `api/lib/`).
 - `export const config = { runtime: 'edge' }` obligatorio.
 - Mantener stateless (excepto caché de template documentado).
 - Ejecutar `node tests/test_api_handlers.mjs`.
@@ -556,26 +579,24 @@ node tests/regression_patched_xml.mjs
 # 4. Validación E2E del patcher (8 instrumentos)
 node tests/validate_patcher.mjs
 
-# 5. Suite completa — PowerShell
-Get-ChildItem BlockSettings/tests/test_*.mjs | ForEach-Object {
-    Write-Host "▶ $($_.Name)" -ForegroundColor Cyan
-    node $_.FullName
-}
+# 5. Suite completa
+npm test
 
 # 6. E2E contra Vercel (después de deploy)
-cd BlockSettings && npx playwright test
+npx playwright test
 ```
 
 **Checklist de verificación pre-commit:**
 
-- [ ] `test_core_parity.mjs` → ✅ (774 assertions)
+- [ ] `node tools/build-dist.mjs --check` → ✅ (dist al día)
+- [ ] `test_core_parity.mjs` → ✅ (~2100 assertions)
 - [ ] Tests del módulo modificado → ✅
 - [ ] `test_constrainers.mjs` + `test_constrainers_edge.mjs` → ✅
 - [ ] `regression_patched_xml.mjs` → ✅
 - [ ] `validate_patcher.mjs` → ✅ (8 instrumentos)
 - [ ] `test_sqx_mapper.mjs` → ✅ (si se tocó mapper)
 - [ ] Documentación actualizada (`docs/`) → ✅ si aplica
-- [ ] Sin dependencias nuevas en `package.json` → ✅
+- [ ] Sin dependencias nuevas de runtime en `package.json` → ✅
 
 ### 5.3 Guías para Tipos Comunes de Specs
 
@@ -596,8 +617,8 @@ cd BlockSettings && npx playwright test
      }
    }
    ```
-2. **Replicar en `data/bsg-data.js`** (formato IIFE).
-3. Verificar que `resolveRange()` en `bsg-core.mjs` cubre los tipos usados.
+2. Regenerar el dist: `node tools/build-dist.mjs` (actualiza `data/dist/bsg-core.js`).
+3. Verificar que `resolveRange()` en `data/bsg-core/patch-list.mjs` cubre los tipos usados.
 4. Agregar test en `tests/test_indicators_meta.mjs` o crear `tests/test_nuevo_indicador.mjs`.
 5. Actualizar `docs/INDICATORS.md`.
 6. Ejecutar suite completa (§5.2 Fase 4).
@@ -608,22 +629,22 @@ cd BlockSettings && npx playwright test
    ```javascript
    { sym: 'NEWSYMBOL', name: 'Nombre Legible', type: 'forex' }
    ```
-2. **Replicar en `data/bsg-data.js`**.
-3. Si es un futuro/commodity/índice con ticker Yahoo diferente, agregar mapping en `bsg-core.mjs`:
+2. Regenerar el dist: `node tools/build-dist.mjs`.
+3. Si es un futuro/commodity/índice con ticker Yahoo diferente, agregar mapping en `data/bsg-core/symbols.mjs`:
    ```javascript
    // En FUTURES_MAP, INDEX_MAP o COMM_MAP según corresponda
    'NEWSYMBOL': 'NW=F'  // ticker Yahoo Finance
    ```
-4. Si necesita especificaciones MT5→SQX, agregar en `sqx-mapper.js` + `sqx-mapper.mjs`.
+4. Si necesita especificaciones MT5→SQX, agregar en `data/sqx-mapper.mjs` (fuente única) + regenerar dist.
 5. Agregar test en `tests/test_yahoo_sym.mjs`.
 6. Actualizar `docs/SQX_INSTRUMENT_MAPPING.md`.
 7. Ejecutar suite completa.
 
 #### Modificar Lógica de Calibración
 
-1. Modificar funciones en `data/bsg-core.mjs`.
+1. Modificar funciones en `data/bsg-core/` (mantener pureza: no mutar inputs).
 2. **Verificar que sigue siendo cross-runtime** (no importar APIs de Node.js).
-3. Si se modifica `bsg-core.mjs`, verificar que `lib_bsg.mjs` (réplica para tests) se actualice.
+3. Regenerar dist: `node tools/build-dist.mjs` + `node tests/test_core_parity.mjs`.
 4. Agregar/actualizar test unitario específico.
 5. **Ejecutar `regression_patched_xml.mjs`**: si el output cambió, evaluar si el cambio es esperado.
 6. Si el cambio es esperado, regenerar snapshot: `node tests/validate_patcher.mjs`.
@@ -666,7 +687,7 @@ cd BlockSettings && npx playwright test
                  ╱──────╲        Contra deploy real de Vercel (mocks Yahoo)
                 ╱Validación╲     validate_patcher (8 instrumentos) +
                ╱────────────╲    regression_patched_xml (byte-for-byte)
-              ╱  Integración  ╲  test_core_parity (774 assert), test_api_handlers,
+              ╱  Integración  ╲  test_core_parity (~2100 assert), test_api_handlers,
              ╱─────────────────╲ test_dom_parser_branch, test_xml_patcher
             ╱    Unit Tests      ╲  15+ suites: constrainers, vol_regime, yahoo_sym,
            ╱──────────────────────╲ sentinel_fmt, resolve_range, build_patch_list,
@@ -690,6 +711,9 @@ Get-ChildItem tests/test_*.mjs | ForEach-Object {
     Write-Host "▶ $($_.Name)" -ForegroundColor Cyan
     node $_.FullName
 }
+
+# Suite completa (runner unificado)
+npm test
 
 # Todos los tests unitarios — Bash
 for f in tests/test_*.mjs; do echo "▶ $f"; node "$f"; done
@@ -738,7 +762,7 @@ npm run sqb:validate -- archivo.sqb    # Verificar bloques vs INDICATORS
 
 #### Framework: Node.js Assert Nativo
 
-El proyecto **no usa** Jest, Mocha ni Vitest. Los tests usan `node:assert` directamente, con un runner ligero en `lib_bsg.mjs`. Cada archivo es ejecutable con `node`:
+El proyecto **no usa** Jest, Mocha ni Vitest. Los tests usan `node:assert` directamente, con runners ligeros por archivo y un runner unificado en `tests/run_tests.mjs` (`npm test`). Cada archivo es ejecutable con `node`:
 
 ```javascript
 // tests/test_ejemplo.mjs
@@ -773,7 +797,7 @@ process.exit(fail > 0 ? 1 : 0)
 3. **Fixtures inline o desde `lib_bsg.mjs`:** No depender de archivos externos volátiles.
 4. **Determinísticos:** Sin fecha/hora actual, sin red, sin estado externo.
 5. **Ejecutables independientemente:** Cada `test_*.mjs` corre solo con `node`.
-6. **Paridad con anotaciones de línea:** `lib_bsg.mjs` mantiene referencias a los números de línea del HTML para detectar drift entre la réplica de test y el código de producción.
+6. **Paridad dist ↔ fuente:** `test_core_parity.mjs` ejecuta `tools/build-dist.mjs --check` y corre el dist en un vm sandbox contra las fuentes ESM. Nunca comparar copias manuales (ya no existen).
 7. **Exit code:** `process.exit(fail > 0 ? 1 : 0)` al final de cada archivo.
 
 ### 6.4 Cómo Agregar un Nuevo Test
@@ -800,7 +824,7 @@ process.exit(fail > 0 ? 1 : 0)
 | **Patch** | Modificación a un atributo XML: `{ indKey, label, blocks, param, range }`. |
 | **Constrainer** | Regla que mantiene relaciones lógicas entre parámetros (ej: MACD slow > fast). |
 | **Sentinel** | Valores especiales SQX (`-1000001` a `-1000004`) que NO se patchean. |
-| **Paridad CJS/ESM** | Garantía de que las versiones IIFE y ESM producen resultados idénticos. |
+| **Paridad dist/fuente** | Garantía de que los IIFE generados (`data/dist/*.js`) producen resultados idénticos a las fuentes ESM. |
 | **OHLCV** | Open, High, Low, Close, Volume — datos de velas de mercado. |
 | **ATR** | Average True Range (Wilder) — indicador de volatilidad. |
 | **SL/TP** | Stop Loss / Take Profit — niveles de gestión de riesgo. |
@@ -813,15 +837,17 @@ process.exit(fail > 0 ? 1 : 0)
 ```bash
 # ─── DESARROLLO ───
 npx serve BlockSettings/            # Servir localmente
+node tools/build-dist.mjs           # Regenerar data/dist/ (tras cambiar fuentes)
+node tools/build-dist.mjs --check   # Verificar que el dist está al día
 
 # ─── TESTING ───
-node tests/test_core_parity.mjs     # Paridad (774 assertions) — OBLIGATORIO
+node tests/test_core_parity.mjs     # Paridad dist↔fuente (~2100 assertions) — OBLIGATORIO
 node tests/test_constrainers.mjs    # Constrainers
 node tests/validate_patcher.mjs     # Validación 8 instrumentos
 node tests/regression_patched_xml.mjs # Regresión byte-for-byte
 
-# Suite completa (PowerShell)
-Get-ChildItem BlockSettings/tests/test_*.mjs | ForEach-Object { node $_.FullName }
+# Suite completa
+npm test
 
 # E2E
 cd BlockSettings && npx playwright test

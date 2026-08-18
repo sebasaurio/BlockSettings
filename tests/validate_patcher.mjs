@@ -5,14 +5,16 @@
 // regresión (drift pre-existente corregido en feat/refinar-rangos-indicadores).
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  REPO_ROOT,
   INDICATORS, KITS, STRATEGY_MODES,
-  computeRanges, applyDynamicSteps, applyConstrainers,
+  computeRanges, normalizeRanges,
   buildPatchList, applyPatchesToXml, escRe,
 } from './lib_bsg.mjs';
 
 // ── Load & test ─────────────────────────────────────────────────────────
-const xmlOrig = readFileSync('D:/Trading/Code/BlocksSettings/extracted/config.xml', 'utf-8');
+const xmlOrig = readFileSync(join(REPO_ROOT, 'extracted', 'config.xml'), 'utf-8');
 
 // Test cases
 const cases = [
@@ -27,11 +29,9 @@ const cases = [
 ];
 
 for (const c of cases) {
-  const r = computeRanges(c.tf, c.type, 0);
-  applyDynamicSteps(r);
-  applyConstrainers(r);
+  const r = normalizeRanges(computeRanges(c.tf, c.type, 0));
   const patches = buildPatchList(r);
-  const mod = applyPatchesToXml(xmlOrig, patches);
+  const mod = applyPatchesToXml(xmlOrig, patches).xmlString;
 
   // Count changed params per indicator
   const expectedKeys = new Set();
@@ -85,7 +85,7 @@ for (const c of cases) {
 
   // Save the first case for inspection
   if (c.sym === 'USDJPY' && c.tf === 15) {
-    writeFileSync('D:/Trading/Code/BlocksSettings/extracted/USDJPY_M15_patched.xml', mod);
+    writeFileSync(join(REPO_ROOT, 'extracted', 'USDJPY_M15_patched.xml'), mod);
     console.log('\n  → Patched XML written to extracted/USDJPY_M15_patched.xml');
   }
 }
@@ -93,27 +93,21 @@ for (const c of cases) {
 // ── STRATEGY MODE TEST ───────────────────────────────────────────────────
 console.log('\n\n═══ STRATEGY MODE COMPARISON (USDJPY M15, day/forex_major) ═══');
 for (const [key, mode] of Object.entries(STRATEGY_MODES)) {
-  const r = computeRanges(15, 'forex_major', 0, mode.mult);
-  applyDynamicSteps(r);
-  applyConstrainers(r);
+  const r = normalizeRanges(computeRanges(15, 'forex_major', 0, mode.mult));
   console.log(`  ${mode.label.padEnd(12)} sm=${mode.mult}x  effMult=${r._effMult.toFixed(2)}  CCI period: ${r.cci.period.min}-${r.cci.period.max}, RSI: ${r.rsi.period.min}-${r.rsi.period.max}, MA: ${r.ma.period.min}-${r.ma.period.max}`);
 }
 
 // ── KIT FILTER TEST ──────────────────────────────────────────────────────
 console.log('\n\n═══ KIT FILTER COMPARISON (USDJPY M15) ═══');
 for (const [key, kit] of Object.entries(KITS)) {
-  const r = computeRanges(15, 'forex_major', 0, 1.0);
-  applyDynamicSteps(r);
-  applyConstrainers(r);
+  const r = normalizeRanges(computeRanges(15, 'forex_major', 0, 1.0));
   const patches = buildPatchList(r, kit.key);
   const blockKeys = new Set();
   for (const p of patches) for (const b of p.blocks) blockKeys.add(b);
   const indCount = Object.keys(INDICATORS).filter(k => INDICATORS[k].kit?.includes(kit.key)).length;
   console.log(`  ${kit.label.padEnd(20)} ${patches.length} patches  ${blockKeys.size} block keys  (${indCount} indicators in kit)`);
 }
-const rAll = computeRanges(15, 'forex_major', 0, 1.0);
-applyDynamicSteps(rAll);
-applyConstrainers(rAll);
+const rAll = normalizeRanges(computeRanges(15, 'forex_major', 0, 1.0));
 const allPatches = buildPatchList(rAll);
 const allKeys = new Set();
 for (const p of allPatches) for (const b of p.blocks) allKeys.add(b);

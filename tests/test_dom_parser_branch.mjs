@@ -27,9 +27,10 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 
-// Importar el branch regex desde lib_bsg.mjs (se llama `applyPatchesToXml`)
+// Importar el branch regex desde lib_bsg.mjs (se llama `applyPatchesToXmlRegex`;
+// el unificado `applyPatchesToXml` es DOM-first y devuelve { xmlString, doc }).
 const lib = await import('./lib_bsg.mjs');
-const applyPatchesToXmlRegex = lib.applyPatchesToXml;
+const applyPatchesToXmlRegex = lib.applyPatchesToXmlRegex;
 const { INDICATORS, TF_OPTIONS, STRATEGY_MODES } = lib;
 
 // ── MINI-DOMPARSER ─────────────────────────────────────────────────────────

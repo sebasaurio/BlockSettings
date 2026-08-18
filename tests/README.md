@@ -1,38 +1,33 @@
 # Tests — BlockSettings
 
-Node-only test suite for the BlockSettings calibrator (`BlockSettings.html`).
-**No npm dependencies, no setup** — just `node tests/X.mjs`.
+Node-only test suite for the BlockSettings calibrator (`index.html`).
+**No npm dependencies for tests, no setup** — just `node tests/X.mjs` or `npm test`.
 
 ## How to run
 
 ```bash
-# All tests, one by one:
-for f in tests/*.mjs; do node "$f" || break; done
+# All test_*.mjs suites via the unified runner:
+npm test
 
 # Or individually:
 node tests/validate_patcher.mjs
 node tests/test_xml_patcher.mjs
 node tests/test_constrainers.mjs
 node tests/regression_patched_xml.mjs
-node tests/test_yahoo_sym.mjs
-node tests/test_vol_regime.mjs
-node tests/test_yahoo_cache.mjs
-node tests/test_build_patch_list.mjs
-node tests/test_resolve_range.mjs
-node tests/test_constrainers_edge.mjs
-node tests/test_indicators_meta.mjs
-node tests/test_sentinel_fmt.mjs
+node tests/test_core_parity.mjs
 ```
 
 Every test file is a standalone ES module. Each one calls `process.exit(fail > 0 ? 1 : 0)`,
-so they all wire into CI / `for f; do ... done` cleanly.
+so they all wire into CI / `npm test` cleanly.
 
 ## What each test covers
 
 | File | What it checks |
 |---|---|
-| `lib_bsg.mjs` | Replicas of in-page BSG logic. **Not a test** — it's the shared library the unit tests import. |
-| `validate_patcher.mjs` | Runs the calibrator on 8 representative cases (USDJPY/NZDCAD/6E/EURUSD/BTCUSD/HG/XAUUSD/NFLX), prints per-indicator ranges, and writes `extracted/USDJPY_M15_patched.xml` for inspection. Imports logic from `lib_bsg.mjs` (mirror único). |
+| `lib_bsg.mjs` | Re-export of the core (`data/bsg-core.mjs`) + Node fixtures (XML paths) + injectable yahoo-cache backend. **Not a test** — it's the shared library the unit tests import. No logic copies. |
+| `run_tests.mjs` | Unified runner for `npm test` (runs every `test_*.mjs`). |
+| `test_core_parity.mjs` | **Critical parity**: `tools/build-dist.mjs --check` (dist up to date) + runs the generated `data/dist/bsg-core.js` in a vm sandbox vs the ESM sources (~2100 assertions across ranges, patches, SL/TP, helpers, XML patcher, ZIP roundtrip). |
+| `validate_patcher.mjs` | Runs the calibrator on 8 representative cases (USDJPY/NZDCAD/6E/EURUSD/BTCUSD/HG/XAUUSD/NFLX), prints per-indicator ranges, and writes `extracted/USDJPY_M15_patched.xml` for inspection. Imports logic from `lib_bsg.mjs` (core). |
 | `test_xml_patcher.mjs` | Cross-check: applies 5 representative patches with the regex patcher and verifies each `blockKey / paramKey / min / max / step` lands in the expected state. |
 | `test_constrainers.mjs` | Constraint unit tests: power-law saturation at effMult=1.0/3.0, cardinality-based steps, the 7 constrainers (incl. MACD smooth < slow), safety net. |
 | `regression_patched_xml.mjs` | **E2E regression**: recomputes the USDJPY M15 day calibration, applies the patches to `extracted/config.xml`, compares byte-for-byte against the committed `extracted/USDJPY_M15_patched.xml`. Fails loudly with a diff if the calibrator output drifts. `--update` regenera el canonical cuando la lógica cambia a propósito. |
@@ -47,10 +42,8 @@ so they all wire into CI / `for f; do ... done` cleanly.
 
 ## How to add a new test
 
-1. **Pick a unit under test.** If the unit lives in `BlockSettings.html` (the production app),
-   the production code cannot be imported — HTML is not a module. Re-implement the function
-   in `lib_bsg.mjs` and re-export it. Add a comment pointing to the original line number so a
-   future maintainer can spot drift.
+1. **Pick a unit under test.** Import it from `../data/bsg-core.mjs` (or `./lib_bsg.mjs`
+   for fixtures). Never re-implement production logic in tests — the core IS importable.
 2. **Create `tests/test_<name>.mjs`.** Use `assert/strict` from `node:assert`. Each test
    should `process.exit(fail > 0 ? 1 : 0)` at the end.
 3. **Run the new test standalone** (`node tests/test_<name>.mjs`) and confirm it passes.
@@ -59,21 +52,21 @@ so they all wire into CI / `for f; do ... done` cleanly.
 ## Conventions
 
 - **ES modules only.** All files end in `.mjs` and use `import`/`export`.
-- **No npm install.** Tests may use `node:fs`, `node:assert`, `node:url`, `node:path`,
-  and nothing else. If a third party would make a test materially better, leave a TODO
-  and write a JS-only approximation.
+- **No test-only npm install.** Tests may use `node:fs`, `node:assert`, `node:url`,
+  `node:path`, `node:vm`, and nothing else. If a third party would make a test
+  materially better, leave a TODO and write a JS-only approximation.
 - **Standalone.** Each file is a runnable entry point. No setup, no fixtures to materialize.
 - **Use `assert/strict`** (`import { strict as assert } from 'node:assert'`).
-- **Replica parity.** `lib_bsg.mjs` is a copy of the production JS. When you change
-  `BlockSettings.html`, update `lib_bsg.mjs` too. `test_indicators_meta.mjs` will catch
-  most drift (because it cross-checks the table against the real `config.xml`); other
-  changes will surface as a failing regression test.
-- **Don't commit `node_modules`** — there shouldn't be one.
+- **Single source of truth.** `lib_bsg.mjs` re-exports the core; if you change
+  `data/bsg-core/`, regenerate `data/dist/` (`node tools/build-dist.mjs`) and run
+  `test_core_parity.mjs` to prove browser bundle and sources agree.
+- **Don't commit `node_modules`** — there shouldn't be one (dev deps only: playwright + esbuild).
 
 ## When a test fails
 
-- **Unit test failure** — the replica in `lib_bsg.mjs` drifted from `BlockSettings.html`,
-  OR the production code is broken. Inspect both before changing either.
+- **Parity test failure** — `data/dist/*.js` is out of date vs `data/bsg-core/`
+  (or the dist was edited by hand). Run `node tools/build-dist.mjs` and re-check;
+  if a hand edit caused it, revert the dist and edit the source instead.
 - **Regression test failure** — the calibrator's output differs from the committed
   canonical. The committed XML is the reference; a diff there means the calibrator
   changed (intentionally or not). Review the diff (`regression_patched_xml.mjs` prints

@@ -293,30 +293,30 @@ Campos de salida (todos `{min, max, step}` salvo los meta `_*`):
 
 ## 9. Dónde vive el código (y cómo cambiarlo)
 
-La lógica está **triplicada a propósito** (browser, API, tests) y un test de
-paridad vigila el drift:
+La lógica vive en **una sola fuente** (módulos ESM) y el browser consume el
+bundle generado. Un test de paridad vigila que el dist no se desactualice:
 
 | Archivo | Rol |
 |---|---|
-| `data/bsg-core.mjs` | Fuente de verdad (API Vercel + tests). |
-| `index.html` | Copia inline para el navegador (misma sección). |
-| `tests/lib_bsg.mjs` | Espejo para tests; `test_core_parity.mjs` verifica que ≡ bsg-core. |
-| `data/bsg-data.mjs` / `.js` | Constantes: `INDICATORS`, `KITS`, `TF_OPTIONS`, `STRATEGY_MODES`. |
+| `data/bsg-core/*.mjs` | Fuente de verdad (API Vercel + tests). `ranges.mjs` tiene `computeRanges`, `applyDynamicSteps`, `applyConstrainers` (puras) y `normalizeRanges`. |
+| `data/dist/bsg-core.js` | Bundle GENERADO (esbuild) → `window.BSG_CORE` para el navegador. Nunca editar a mano. |
+| `data/bsg-data.mjs` | Constantes: `INDICATORS`, `KITS`, `TF_OPTIONS`, `STRATEGY_MODES`. |
 | `docs/INDICATORS.md` | Schema de la tabla `INDICATORS` (qué bloque parchea qué parámetro). |
 
 **Checklist para cambiar un cálculo:**
 
 1. Editar `computeRanges()` / `applyDynamicSteps()` / `applyConstrainers()` en
-   `data/bsg-core.mjs` **y** sus dos espejos (`index.html`, `tests/lib_bsg.mjs`).
+   `data/bsg-core/ranges.mjs` (mantener pureza: devolver copias, no mutar).
 2. Si se añade un campo nuevo: exponerlo en `computeRanges()` y referenciarlo
    desde un spec de `INDICATORS` (ver `INDICATORS.md`).
-3. `node tests/test_core_parity.mjs` — detecta drift entre espejos.
-4. Actualizar tests afectados (`test_constrainers.mjs`,
+3. Regenerar el dist: `node tools/build-dist.mjs`.
+4. `node tests/test_core_parity.mjs` — detecta drift dist ↔ fuente.
+5. Actualizar tests afectados (`test_constrainers.mjs`,
    `test_constrainers_edge.mjs`) si cambian rangos/steps esperados.
-5. Si cambió la salida: `node tests/regression_patched_xml.mjs --update` para
+6. Si cambió la salida: `node tests/regression_patched_xml.mjs --update` para
    regenerar el canonical `extracted/USDJPY_M15_patched.xml` (revisar el diff
    antes — la regresión es el canario).
-6. Suite completa: `for f in tests/*.mjs; do node "$f" || break; done`.
+7. Suite completa: `npm test`.
 
 **Casos de validación canónicos** (cubren todos los asset types y TFs):
 USDJPY M15, NZDCAD M15, 6E H1, EURUSD H1, BTCUSD H4, HG H4, XAUUSD D1, NFLX D1.

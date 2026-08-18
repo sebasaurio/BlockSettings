@@ -1,0 +1,78 @@
+// data/bsg-core/index.mjs — Barrel del core BSG.
+// Fuente única de verdad de la pipeline de parcheo. Importable desde:
+//   • api/* (Vercel Edge runtime)
+//   • tests/* (Node)
+//   • tools/build-dist.mjs → data/dist/bsg-core.js (window.BSG_CORE)
+//
+// Re-exporta las constantes de catálogo desde data/bsg-data.mjs y las
+// funciones puras desde los submódulos de este directorio.
+
+export {
+  INDICATORS,
+  KITS,
+  SYMBOL_LIST,
+  TF_OPTIONS,
+  STRATEGY_MODES,
+  TYPE_NAMES,
+  IND_NAME,
+  BLOCK_CATALOG,
+} from '../bsg-data.mjs';
+
+export {
+  FUTURES_MAP,
+  INDEX_MAP,
+  COMM_MAP,
+  toYahooSym,
+  classifySym,
+  pipSizeFor,
+} from './symbols.mjs';
+
+export { computeVolRegime } from './vol-regime.mjs';
+
+export {
+  BASE_VOL,
+  BASE_VMUL,
+  tfMult,
+  computeRanges,
+  niceStep,
+  applyDynamicSteps,
+  applyConstrainers,
+  normalizeRanges,
+} from './ranges.mjs';
+
+export {
+  REF_PRICE,
+  SLTP_PROFILES,
+  SLTP_SQX_DEFAULTS,
+  computeWilderAtr,
+  resampleBars,
+  sltpIntervalFor,
+  computeSltpRanges,
+  SLTP_PROFILE_ORDER,
+  recommendSltpProfile,
+} from './sltp.mjs';
+
+export {
+  SENTINEL_VALS,
+  fmtDefVal,
+  resolveRange,
+  buildPatchList,
+} from './patch-list.mjs';
+
+export {
+  escRe,
+  cssAttrEscape,
+  applyPatchesToXmlRegex,
+  applyPatchesToXml,
+  parseDefaultParams,
+} from './xml-patcher.mjs';
+
+export {
+  validatePatchedDoc,
+  validatePatchedString,
+} from './validate.mjs';
+
+export { extractZipEntry, buildZip } from './zip.mjs';
+export { sha256Hex } from './crypto.mjs';
+export { parseCalibrateInput, validateCalibrateInput } from './input.mjs';
+export { buildSqb } from './sqb.mjs';
