@@ -8,7 +8,8 @@ Tabla declarativa que mapea cada indicador a los bloques SQX que debe parchar.
 > [`RANGOS_CALIBRACION.md`](RANGOS_CALIBRACION.md). Este documento cubre solo
 > el catálogo declarativo.
 
-Ubicación: `index.html` L757 (también duplicada en `tests/lib_bsg.mjs`).
+Ubicación: `data/bsg-data.mjs` (fuente única). El browser la consume vía el
+bundle generado `data/dist/bsg-core.js`.
 
 ---
 
@@ -130,8 +131,8 @@ Detalles adicionales:
 - **Constrainer MACD**: `smooth.max` se acota por debajo de `slow.min`.
 - **tfMult W1 = 5.0** (ya no comparte 4.0 con D1).
 
-Para añadir un campo nuevo, hay que tocar **también** `computeRanges()` (índices
-de línea en `index.html` — buscar `function computeRanges`).
+Para añadir un campo nuevo, hay que tocar **también** `computeRanges()` en
+`data/bsg-core/ranges.mjs` (fuente única de las fórmulas).
 
 ---
 

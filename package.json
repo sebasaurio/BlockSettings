@@ -8,7 +8,9 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node tests/run_tests.mjs",
+    "build:dist": "node tools/build-dist.mjs",
+    "check:parity": "node tools/build-dist.mjs --check",
     "sqb": "node tools/sqb.mjs",
     "sqb:info": "node tools/sqb.mjs info",
     "sqb:unpack": "node tools/sqb.mjs unpack",
@@ -29,6 +31,7 @@
   },
   "homepage": "https://github.com/sebasaurio/BlockSettings#readme",
   "devDependencies": {
-    "@playwright/test": "^1.61.1"
+    "@playwright/test": "^1.61.1",
+    "esbuild": "^0.28.2"
   }
 }

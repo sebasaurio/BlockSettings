@@ -230,4 +230,52 @@ t('SLTP_PROFILE_ORDER cubre los 8 perfiles sin duplicados', () => {
   for (const p of SLTP_PROFILES) assert.ok(SLTP_PROFILE_ORDER.includes(p.key), p.key);
 });
 
+// ── F5: afinación ──────────────────────────────────────────────────────────
+t('F5: vol escalada por sesión — índice intraday M15 ATR > estimación 24h', () => {
+  // Mismo σ diario, pero el índice concentra la vol en 390 min (sesión) en
+  // vez de 1440 → el ATR intraday debe ser mayor (√(1440/390) ≈ 1.92×).
+  const idx = r(15, 'index', 0.012, 1.0, { sym: 'SPX500', lastPrice: 5000 });
+  const fx = r(15, 'forex_major', 0.012, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  const ratio = idx._meta.atrPct / fx._meta.atrPct;
+  assert.ok(ratio > 1.8 && ratio < 2.0, `ratio=${ratio.toFixed(3)}`);
+  assert.equal(idx._meta.session, 390);
+  assert.equal(fx._meta.session, 1440);
+});
+
+t('F5: periodos ATR adaptativos por TF (ancla M15 conserva el base)', () => {
+  const m15 = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  const d1 = r(1440, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  const m1 = r(1, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  assert.deepEqual(m15.profiles.recommended.sl.period, { min: 14, max: 21, step: 1 });
+  assert.ok(d1.profiles.recommended.sl.period.max > m15.profiles.recommended.sl.period.max, 'D1 periodos más largos');
+  assert.ok(m1.profiles.recommended.sl.period.max < m15.profiles.recommended.sl.period.max, 'M1 periodos más cortos');
+  // clamp al rango máximo SQX (≤ 50)
+  const w1 = r(10080, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  assert.ok(w1.profiles.recommended.sl.period.max <= 50);
+});
+
+t('F5: suggestion por régimen (low/normal/high) con strategyKey', () => {
+  const out = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day' });
+  assert.deepEqual(out.suggestion, { low: 'medium', normal: 'recommended', high: 'high' });
+  // sin strategyKey → suggestion vacío (compat)
+  const out2 = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  assert.deepEqual(out2.suggestion, {});
+});
+
+t('F5: pipOverride por ticker cambia el tamaño de pip y los rangos', () => {
+  const base = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
+  const ov = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, pipOverride: 0.001 });
+  assert.equal(base._meta.pip, 0.0001);
+  assert.equal(ov._meta.pip, 0.001);
+  assert.equal(ov._meta.pipOverride, true);
+  assert.ok(ov._meta.atrPips < base._meta.atrPips, 'pip más grande → menos pips por ATR');
+});
+
+t('F5: atrSource refleja intraday/daily explícitos', () => {
+  const intra = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, atr: 0.003, atrSource: 'intraday' });
+  const daily = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, atr: 0.003, atrSource: 'daily' });
+  assert.equal(intra._meta.atrSource, 'intraday');
+  assert.equal(daily._meta.atrSource, 'daily');
+});
+
 console.log(`\n${n} assertions passed.`);

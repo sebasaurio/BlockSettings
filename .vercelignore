@@ -1,5 +1,7 @@
 # Artefactos de dev — el navegador NO los carga en runtime.
-# La app (index.html) solo necesita: index.html, bsg-styles.css, BlockSettings.zip.
+# La app (index.html) solo necesita: index.html, bsg-styles.css,
+# BlockSettings.zip y data/dist/*.js (bundles generados).
+# NOTA: data/*.mjs NO se excluye: los handlers de /api los importan.
 
 # Tests Node-only (no se ejecutan en el navegador)
 tests/
