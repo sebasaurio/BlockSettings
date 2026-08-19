@@ -1,79 +1,1223 @@
-// /api/calibrate — Calibrate BlockSettings.sqb for a symbol+TF+strategy.
-//
-// POST (or GET) with:
-//   { sym, tf, strategy, kit?, dailyVol?, interval?, period? }
-//
-// Returns the patched .sqb as application/zip with diagnostic headers.
-//
-// Node.js runtime: runs the same code as the browser UI via
-// data/bsg-core.mjs. The original BlockSettings.zip is fetched from the
-// same deployment and cached for the lifetime of the worker.
-//
-// Handler delgado: parseo/validación en data/bsg-core/input.mjs, pipeline
-// compartida en api/lib/pipeline.mjs, HTTP helpers en api/lib/http.mjs.
-
-import { parseCalibrateInput, validateCalibrateInput } from '../../data/bsg-core.mjs';
-import { runCalibration, assembleSqb } from '../lib/pipeline.mjs';
-import { loadTemplateSqb } from '../lib/template.mjs';
-import { readParams, corsHeaders, jsonError } from '../lib/http.mjs';
-
-export const config = { runtime: 'nodejs' };
-
-export default async function handler(req) {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+// data/bsg-data.mjs
+var TF_OPTIONS = [
+  { label: "M1", mins: 1 },
+  { label: "M5", mins: 5 },
+  { label: "M15", mins: 15 },
+  { label: "M30", mins: 30 },
+  { label: "H1", mins: 60 },
+  { label: "H4", mins: 240 },
+  { label: "D1", mins: 1440 },
+  { label: "W1", mins: 10080 }
+];
+var STRATEGY_MODES = {
+  scalping: { key: "scalping", label: "Scalping", mult: 0.5, suggestedTF: "M1-M5", icon: "\u26A1" },
+  day: { key: "day", label: "Day Trading", mult: 1, suggestedTF: "M15-H1", icon: "\u2600" },
+  swing: { key: "swing", label: "Swing", mult: 1.8, suggestedTF: "H4-D1", icon: "\u{1F30A}" },
+  position: { key: "position", label: "Position", mult: 3, suggestedTF: "W1+", icon: "\u{1F3D4}" }
+};
+var INDICATORS = {
+  cci: {
+    label: "CCI",
+    blocks: ["CCIChangesDown", "CCIChangesUp", "CCIRising", "CCIFalling", "CCIHigher", "CCILower", "CCICrossUp", "CCICrossDown", "Indicators.CCI", "WoodiesCCIZeroLineBreakDown", "WoodiesCCIZeroLineBreakUP"],
+    kit: ["trend", "reversion"],
+    params: {
+      "#Period#": { range: "cci.period" },
+      "#Level#": {
+        blocks: ["CCIHigher", "CCILower", "CCICrossUp", "CCICrossDown"],
+        range: (r) => ({ min: -r.cci.level.max, max: r.cci.level.max, step: r.cci.level.step })
+      }
+    }
+  },
+  rsi: {
+    label: "RSI",
+    blocks: ["RSIChangesDown", "RSIChangesUp", "RSIRising", "RSIFalling", "RSIHigher", "RSILower", "RSICrossUp", "RSICrossDown", "Indicators.RSI"],
+    kit: ["trend", "reversion"],
+    params: { "#Period#": { range: "rsi.period" } }
+  },
+  stoch: {
+    label: "Stochastic",
+    blocks: ["StochFastKDown", "StochFastKUp", "StochSlowDChangesDown", "StochSlowDChangesUp", "StochSlowDRising", "StochSlowDFalling", "StochSlowDHigher", "StochSlowDLower", "StochFastKCrossUp", "StochFastKCrossDown", "StochSlowDCrossUp", "StochSlowDCrossDown", "Indicators.Stochastic"],
+    kit: ["reversion"],
+    params: {
+      "#KPeriod#": { range: "stoch.kPeriod" },
+      "#DPeriod#": { range: "stoch.dPeriod" },
+      "#Slowing#": { range: "stoch.slowing" }
+    }
+  },
+  macd: {
+    label: "MACD",
+    blocks: ["MACDMainChangesDown", "MACDMainChangesUp", "MACDMainCrossAbove", "MACDMainCrossBelow", "MACDMainCrossAboveSignal", "MACDMainCrossBelowSignal", "MACDMainCrossAboveZero", "MACDMainCrossBelowZero", "MACDMainFalling", "MACDMainRising", "MACDMainHigher", "MACDMainHigherSignal", "MACDMainHigherZero", "MACDMainLower", "MACDMainLowerSignal", "MACDMainLowerZero", "MACDSignalFalling", "MACDSignalRising", "Indicators.MACD"],
+    kit: ["trend"],
+    params: {
+      "#Fast#": { range: "macd.fast" },
+      "#Slow#": { range: "macd.slow" },
+      "#Smooth#": { range: "macd.smooth" }
+    }
+  },
+  bb: {
+    label: "BollingerBands",
+    blocks: [
+      "Indicators.BollingerBands",
+      "Stop/Limit Price Levels.BollingerBands",
+      // BB bar/event blocks
+      "BBBarClosesAboveUp",
+      "BBBarClosesAboveDown",
+      "BBBarClosesBelowUp",
+      "BBBarClosesBelowDown",
+      "BBBarOpensAboveUp",
+      "BBBarOpensAboveUpAfterOpenBelow",
+      "BBBarOpensAboveDown",
+      "BBBarOpensAboveDownAfterOpenBelow",
+      "BBBarOpensBelowUp",
+      "BBBarOpensBelowUpAfterOpenAbove",
+      "BBBarOpensBelowDown",
+      "BBBarOpensBelowDownAfterOpenAbove",
+      // BB level falling/rising
+      "BBUpperFalling",
+      "BBUpperRising",
+      "BBLowerFalling",
+      "BBLowerRising"
+    ],
+    kit: ["trend", "reversion", "breakout", "volatility"],
+    params: {
+      "#Period#": { range: "bb.period" },
+      "#Deviation#": { range: "bb.deviation" }
+    }
+  },
+  atr: {
+    label: "ATR",
+    blocks: ["ATRChangesDown", "ATRChangesUp", "ATRRising", "ATRFalling", "ATRHigher", "ATRLower", "ATRCrossUp", "ATRCrossDown", "Indicators.ATR", "Indicators.MTATR", "Stop/Limit Price Ranges.ATR", "Stop/Limit Price Ranges.MTATR"],
+    kit: ["trend", "breakout", "volatility"],
+    params: { "#Period#": { range: "atr.period" } }
+  },
+  ma: {
+    label: "Moving Averages",
+    blocks: ["Indicators.SMA", "Indicators.EMA", "Indicators.TEMA"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "ma.period" } }
+  },
+  adx: {
+    label: "ADX",
+    blocks: ["ADXChangesDown", "ADXChangesUp", "ADXRising", "ADXFalling", "ADXHigher", "ADXLower", "ADXCrossUp", "ADXCrossDown", "Indicators.ADX"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "adx.period" } }
+  },
+  vwap: {
+    label: "VWAP",
+    // FastVWAPAboveSlowVWAP / FastVWAPBelowSlowVWAP removidos: tienen
+    // #FastPeriod#/#SlowPeriod# propios, no #VWAPPeriod#. Movidos a
+    // BLOCK_CATALOG.indicatorFamilyAux.
+    blocks: ["Indicators.VWAP", "CloseAboveVWAP", "CloseBelowVWAP", "VWAPFalling", "VWAPRising"],
+    kit: ["breakout"],
+    params: { "#VWAPPeriod#": { blocks: ["Indicators.VWAP"], range: "vwap.period" } }
+  },
+  avwap: {
+    label: "AnchoredVWAP",
+    // FastAnchoredVWAP* movidos a BLOCK_CATALOG (tienen #Fast/SlowStdDevMult# propios).
+    blocks: ["Indicators.AnchoredVWAP", "AnchoredVWAPFalling", "AnchoredVWAPRising", "CloseAboveAnchoredVWAP", "CloseBelowAnchoredVWAP"],
+    kit: ["breakout", "volatility"],
+    params: { "#StdDevMult#": { blocks: ["Indicators.AnchoredVWAP"], range: "avwap.stdDev" } }
+  },
+  psar: {
+    label: "ParabolicSAR",
+    blocks: ["Indicators.ParabolicSAR", "PSARBarHigher", "PSARBarLower", "Stop/Limit Price Levels.ParabolicSAR"],
+    kit: ["trend"],
+    params: {
+      "#Step#": { range: "psar.step" },
+      "#Maximum#": { range: "psar.maximum" }
+    }
+  },
+  generic: {
+    // DeMarker, GannHiLo, ROC, WilliamsPR, Reflex, UlcerIndex, BearsPower,
+    // BullsPower, Momentum, StdDev, Vortex, Aroon — todos comparten #Period#.
+    // Los sub-bloques directionales de cada familia están en entradas dedicadas
+    // (wpr, roc_formal, momentum_signal, stdev_signal, vortex_signal, etc.);
+    // aquí solo los `Indicators.X` calculator blocks sin sub-bloques dedicated.
+    //
+    // NOTA: bloques cross-familia o trend-helpers sin #Period# (IsDowntrend,
+    // FastReflexCross*, etc.) van en BLOCK_CATALOG.indicatorFamilyAux.
+    label: "Generic Oscillators",
+    blocks: [
+      "Indicators.DeMarker",
+      "Indicators.GannHiLo",
+      "Indicators.ROC",
+      "Indicators.WilliamsPR",
+      "Indicators.Reflex",
+      "Indicators.UlcerIndex",
+      "Indicators.BearsPower",
+      "Indicators.BullsPower",
+      "Indicators.Momentum",
+      "Indicators.StdDev",
+      "Indicators.Vortex",
+      "Indicators.Aroon",
+      // DeMarker sub-bloques (DEM* / DICross* / DIPlus* / DIMinus*)
+      "DEMChangesDown",
+      "DEMChangesUp",
+      "DEMCrossDown",
+      "DEMCrossUp",
+      "DEMFalling",
+      "DEMRising",
+      "DEMHigher",
+      "DEMLower",
+      "DICrossDown",
+      "DICrossUp",
+      "DIPlusChangesDown",
+      "DIPlusChangesUp",
+      "DIPlusFalling",
+      "DIPlusRising",
+      "DIPlusHigher",
+      "DIPlusLower",
+      "DIMinusChangesDown",
+      "DIMinusChangesUp",
+      "DIMinusFalling",
+      "DIMinusRising",
+      // StdDev directionals
+      "StdDevChangesDown",
+      "StdDevChangesUp",
+      "StdDevCrossDown",
+      "StdDevCrossUp",
+      "StdDevFalling",
+      "StdDevRising",
+      "StdDevHigher",
+      "StdDevLower",
+      // Momentum directionals
+      "MomChangesDown",
+      "MomChangesUp",
+      "MomCrossDown",
+      "MomCrossUp",
+      "MomFalling",
+      "MomRising",
+      "MomHigher",
+      "MomLower",
+      // Reflex directionals
+      "ReflexChangesDirectionDown",
+      "ReflexChangesDirectionUP",
+      "ReflexFalling",
+      "ReflexRising",
+      // UlcerIndex directionals
+      "UlcerIndexDownBelowSafeLevel",
+      "UlcerIndexDownRising",
+      "UlcerIndexUPBelowSafeLevel",
+      "UlcerIndexUPRising"
+    ],
+    kit: ["reversion", "breakout", "volatility"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  maAdvanced: {
+    // LinearRegression, LWMA, SMMA, HullMovingAverage — periodo tipo MA
+    label: "MA Advanced",
+    blocks: [
+      "Indicators.LinearRegression",
+      "Indicators.LWMA",
+      "Indicators.SMMA",
+      "Indicators.HullMovingAverage",
+      // HMA directionals
+      "HMAChangesDown",
+      "HMAChangesUP",
+      "HMAFalling",
+      "HMARising",
+      // MA directionals
+      "MAFalling",
+      "MARising",
+      // LinReg event blocks (tienen #Period#)
+      "LinRegBarClosesAbove",
+      "LinRegBarClosesBelow",
+      "LinRegBarOpensAbove",
+      "LinRegBarOpensAboveAfterOpenBelow",
+      "LinRegBarOpensBelow",
+      "LinRegBarOpensBelowAfterOpenAbove",
+      "LinRegFalling",
+      "LinRegRising"
+    ],
+    kit: ["trend"],
+    params: { "#Period#": { range: "ma.period" } }
+  },
+  osma: {
+    label: "OSMA",
+    blocks: ["Indicators.OSMA", "OSMAChangesDown", "OSMAChangesUp", "OSMACrossZeroDown", "OSMACrossZeroUp", "OSMAFalling", "OSMARising", "OSMAHigherZero", "OSMALowerZero"],
+    kit: ["trend"],
+    params: {
+      "#FastEMA#": { range: "macd.fast" },
+      "#SlowEMA#": { range: "macd.slow" },
+      "#SignalPeriod#": { range: "macd.smooth" }
+    }
+  },
+  qqe: {
+    label: "QQE",
+    blocks: [
+      "Indicators.QQE",
+      // QQEValue1 family
+      "QQEValue1ChangesDown",
+      "QQEValue1ChangesUp",
+      "QQEValue1CrossAbove",
+      "QQEValue1CrossAboveValue2",
+      "QQEValue1CrossBelow",
+      "QQEValue1CrossBelowValue2",
+      "QQEValue1Falling",
+      "QQEValue1Rising",
+      "QQEValue1Higher",
+      "QQEValue1HigherValue2",
+      "QQEValue1Lower",
+      "QQEValue1LowerValue2",
+      // QQEValue2 family
+      "QQEValue2Falling",
+      "QQEValue2Rising"
+    ],
+    kit: ["volatility"],
+    params: { "#RSIPeriod#": { range: "rsi.period" } }
+  },
+  supertrend: {
+    label: "SuperTrend",
+    blocks: ["Indicators.SuperTrend", "SuperTrendUPTrend", "SuperTrendDownTrend", "SuperTrendInRange", "BarClosesAboveSuperTrend", "BarClosesBelowSuperTrend"],
+    kit: ["trend"],
+    params: { "#ATRPeriod#": { range: "atr.period" } }
+  },
+  kc: {
+    label: "KeltnerChannel",
+    blocks: [
+      "Indicators.KeltnerChannel",
+      // KC bar/event blocks
+      "KCBarClosesAboveUpper",
+      "KCBarClosesAboveLower",
+      "KCBarClosesBelowUpper",
+      "KCBarClosesBelowLower",
+      "KCBarOpensAboveUpper",
+      "KCBarOpensAboveUpperAfterOpenBelow",
+      "KCBarOpensAboveLower",
+      "KCBarOpensAboveLowerAfterOpenBelow",
+      "KCBarOpensBelowUpper",
+      "KCBarOpensBelowUpperAfterOpenAbove",
+      "KCBarOpensBelowLower",
+      "KCBarOpensBelowLowerAfterOpenAbove",
+      // KC level rising/falling
+      "KCUpperFalling",
+      "KCUpperRising",
+      "KCLowerFalling",
+      "KCLowerRising"
+    ],
+    kit: ["reversion", "breakout", "volatility"],
+    params: {
+      "#Period#": { range: "atr.period" },
+      "#Deviation#": { range: "bb.deviation" }
+    }
+  },
+  wavetrend: {
+    label: "WaveTrend",
+    blocks: [
+      "Indicators.WaveTrend",
+      // WaveTrendMain signal family
+      "WaveTrendMainChangesDown",
+      "WaveTrendMainChangesUp",
+      "WaveTrendMainCrossAbove",
+      "WaveTrendMainCrossAboveSignal",
+      "WaveTrendMainCrossAboveZero",
+      "WaveTrendMainCrossBelow",
+      "WaveTrendMainCrossBelowSignal",
+      "WaveTrendMainCrossBelowZero",
+      "WaveTrendMainFalling",
+      "WaveTrendMainRising",
+      "WaveTrendMainHigher",
+      "WaveTrendMainHigherSignal",
+      "WaveTrendMainHigherZero",
+      "WaveTrendMainLower",
+      "WaveTrendMainLowerSignal",
+      "WaveTrendMainLowerZero",
+      // WaveTrendSignal
+      "WaveTrendSignalFalling",
+      "WaveTrendSignalRising"
+    ],
+    kit: ["volatility"],
+    params: {
+      "#ChannelLength#": { range: "wavetrend.channel" },
+      "#AverageLength#": { range: "wavetrend.average" }
+    }
+  },
+  ichimoku: {
+    label: "Ichimoku",
+    blocks: [
+      "Indicators.Ichimoku",
+      // Ichimoku cross patterns
+      "IchimokuTenkanKijunCrossBearish",
+      "IchimokuTenkanKijunCrossBullish",
+      "IchimokuKijunSenCrossBearish",
+      "IchimokuKijunSenCrossBullish",
+      "IchimokuSenkouSpanCrossBearish",
+      "IchimokuSenkouSpanCrossBullish",
+      "IchimokuKumoBreakoutBearish",
+      "IchimokuKumoBreakoutBullish"
+    ],
+    kit: ["trend"],
+    params: {
+      "#TenkanPeriod#": { range: "ichimoku.tenkan" },
+      "#KijunPeriod#": { range: "ichimoku.kijun" },
+      "#SenkouPeriod#": { range: "ichimoku.senkou" }
+    }
+  },
+  kama: {
+    label: "KAMA",
+    blocks: ["Indicators.KAMA", "KAMAFalling", "KAMARising", "BarClosesAboveKAMA", "BarClosesBelowKAMA"],
+    kit: ["trend"],
+    params: {
+      "#ERPeriod#": { range: "kama.er" },
+      "#ShortPeriod#": { range: "kama.short" },
+      "#LongPeriod#": { range: "kama.long" }
+    }
+  },
+  stc: {
+    label: "SchaffTrendCycle",
+    blocks: [
+      "Indicators.SchaffTrendCycle",
+      // SchaffTrendCycle level crossings
+      "SchaffTrendCycleAboveLevel",
+      "SchaffTrendCycleBelowLevel",
+      "SchaffTrendCycleCrossesAboveLevel",
+      "SchaffTrendCycleCrossesBelowLevel"
+    ],
+    kit: ["reversion"],
+    params: {
+      "#StochPeriod#": { range: "stc.stoch" },
+      "#FastPeriod#": { range: "stc.fast" },
+      "#SlowPeriod#": { range: "stc.slow" }
+    }
+  },
+  laguerre: {
+    label: "LaguerreRSI",
+    blocks: ["Indicators.LaguerreRSI", "LaguerreRSIChangesDown", "LaguerreRSIChangesUP", "LaguerreRSICrossDown", "LaguerreRSICrossUP", "LaguerreRSIFalling", "LaguerreRSIRising"],
+    kit: ["reversion"],
+    params: { "#Gamma#": { range: "laguerre.gamma" } }
+  },
+  srpercentrank: {
+    label: "SRPercentRank",
+    blocks: ["Indicators.SRPercentRank", "SRPercRankAboveLevel", "SRPercRankBelowLevel", "SRPercRankAboveLevelXBars", "SRPercRankBelowLevelXBars"],
+    kit: ["reversion"],
+    params: {
+      "#Length#": { range: "generic.period" },
+      "#ATRPeriod#": { range: "atr.period" }
+    }
+  },
+  // ─── Indicadores nuevos — agregados en F4 (gap coverage) ────────────────
+  // AWO — entry eliminada. Los AWO blocks (Indicators.AwesomeOscillator +
+  // AWOChanges/Cross/Rising/Falling/Higher/Lower) no tienen <Param key="#Period#">,
+  // solo Chart/Shift. Viven en BLOCK_CATALOG.indicatorFamilyAux.
+  bep: {
+    label: "BearsPower",
+    blocks: ["Indicators.BearsPower", "BEPChangesDown", "BEPChangesUp", "BEPCrossDown", "BEPCrossUp", "BEPFalling", "BEPRising", "BEPHigher", "BEPLower"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  bup: {
+    label: "BullsPower",
+    blocks: ["Indicators.BullsPower", "BUPChangesDown", "BUPChangesUp", "BUPCrossDown", "BUPCrossUp", "BUPFalling", "BUPRising", "BUPHigher", "BUPLower"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  mtatr: {
+    label: "MTATR",
+    blocks: ["Indicators.MTATR", "Stop/Limit Price Ranges.MTATR"],
+    kit: ["trend", "volatility"],
+    params: { "#Period#": { range: "atr.period" } }
+  },
+  averages_volume: {
+    label: "Volume Signals",
+    blocks: ["AvgVolumeFalling", "AvgVolumeRising"],
+    kit: ["breakout", "volatility"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  wpr: {
+    label: "Williams %R",
+    blocks: ["Indicators.WilliamsPR", "WPRChangesDown", "WPRChangesUp", "WPRCrossDown", "WPRCrossUp", "WPRFalling", "WPRRising", "WPRHigher", "WPRLower"],
+    kit: ["reversion"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  roc_formal: {
+    label: "ROC",
+    blocks: ["Indicators.ROC", "ROCFalling", "ROCRising", "ROCAboveLevel", "ROCBelowLevel", "ROCCrossesAboveLevel", "ROCCrossesBelowLevel"],
+    kit: ["reversion", "volatility"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  ker: {
+    label: "KaufmanEfficiencyRatio",
+    blocks: ["Indicators.KaufmanEfficiencyRatio", "KERaboveLevel", "KERbelowLevel"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  aroon_signal: {
+    label: "Aroon Signals",
+    blocks: ["Indicators.Aroon", "AroonCrossesAbove", "AroonCrossesBelow", "AroonDownRiseFromBottom", "AroonFallFromTop", "AroonRiseFromBottom", "AroonUpFallFromTop"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  vortex_signal: {
+    label: "Vortex Signals",
+    blocks: ["Indicators.Vortex", "VortexChangesTrendDown", "VortexChangesTrendUP", "VortexDowntrend", "VortexUptrend"],
+    kit: ["trend", "volatility"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  linreg_signal: {
+    label: "LinearRegression Signals",
+    blocks: ["LinRegBarClosesAbove", "LinRegBarClosesBelow", "LinRegBarOpensAbove", "LinRegBarOpensAboveAfterOpenBelow", "LinRegBarOpensBelow", "LinRegBarOpensBelowAfterOpenAbove", "LinRegFalling", "LinRegRising"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  gann_signals: {
+    label: "Gann HiLo Signals",
+    blocks: ["GannHiLoDownTrend", "GannHiLoUPTrend"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  maCross: {
+    label: "MA Cross",
+    blocks: ["IndicatorAboveMA", "IndicatorBelowMA", "IndicatorCrossesAboveMA", "IndicatorCrossesBelowMA"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "ma.period" } }
+  },
+  maBarLevels: {
+    label: "MA Bar Levels",
+    blocks: ["MABarClosesAbove", "MABarClosesBelow", "MABarOpensAbove", "MABarOpensAboveAfterOpenBelow", "MABarOpensBelow", "MABarOpensBelowAfterOpenAbove"],
+    kit: ["trend"],
+    params: { "#Period#": { range: "ma.period" } }
+  },
+  volAux: {
+    label: "Volume Aux",
+    blocks: ["Indicators.AvgVolume"],
+    kit: ["breakout"],
+    params: { "#Period#": { range: "generic.period" } }
+  },
+  kcAux: {
+    label: "MT Keltner Channel",
+    blocks: ["Indicators.MTKeltnerChannel"],
+    kit: ["volatility"],
+    params: { "#Period#": { range: "atr.period" } }
+  },
+  rangeAux: {
+    label: "Range Aux",
+    blocks: ["Indicators.Highest", "Indicators.Lowest"],
+    kit: ["reversion", "breakout"],
+    params: { "#Period#": { range: "generic.period" } }
   }
-
-  let params;
-  try {
-    params = await readParams(req);
-  } catch (err) {
-    return jsonError(400, 'invalid request body', String(err && err.message || err));
+};
+var KITS = {
+  trend: {
+    key: "trend",
+    label: "Trend Following",
+    icon: "\u{1F4C8}",
+    desc: "ADX, ATR, MAs, SuperTrend, Ichimoku, ParabolicSAR"
+  },
+  reversion: {
+    key: "reversion",
+    label: "Mean Reversion",
+    icon: "\u{1F504}",
+    desc: "CCI, RSI, Stoch, BB, Williams%, DeMarker, ROC, KC"
+  },
+  breakout: {
+    key: "breakout",
+    label: "Breakout",
+    icon: "\u{1F680}",
+    desc: "BB, ATR, KC, VWAP, AnchoredVWAP, StdDev"
+  },
+  volatility: {
+    key: "volatility",
+    label: "Volatility",
+    icon: "\u3030",
+    desc: "ATR, BB, KC, StdDev, AnchoredVWAP, WaveTrend, QQE"
   }
+};
+Object.values(KITS).forEach((kit) => {
+  kit.indicatorKeys = Object.keys(INDICATORS).filter((k) => INDICATORS[k].kit?.includes(kit.key));
+});
 
-  const input = parseCalibrateInput(params);
-  const errors = validateCalibrateInput(input);
-  if (errors.length) {
-    return jsonError(400, 'validation failed', errors.join('; '));
+// data/bsg-core/symbols.mjs
+var FUTURES_MAP = { NQ: "NQ=F", ES: "ES=F", YM: "YM=F", RTY: "RTY=F", CL: "CL=F", GC: "GC=F", SI: "SI=F", NG: "NG=F", ZB: "ZB=F", ZN: "ZN=F", MNQ: "NQ=F", MES: "ES=F", MCL: "CL=F", MGC: "GC=F", "6B": "6B=F", "6E": "6E=F", "6J": "6J=F", "6A": "6A=F", "6C": "6C=F", "6S": "6S=F", "6M": "6M=F", "6N": "6N=F", HG: "HG=F", PL: "PL=F", PA: "PA=F", ZC: "ZC=F", ZW: "ZW=F", ZS: "ZS=F", LE: "LE=F", GF: "GF=F" };
+var INDEX_MAP = { SPX500: "^GSPC", SP500: "^GSPC", US500: "^GSPC", NDX: "^NDX", US100: "^NDX", NAS100: "^NDX", DJI: "^DJI", US30: "^DJI", DAX: "^GDAXI", GER40: "^GDAXI", FTSE: "^FTSE", UK100: "^FTSE", CAC: "^FCHI", FRA40: "^FCHI", NIKKEI: "^N225", JPN225: "^N225", HSI: "^HSI", VIX: "^VIX", AUS200: "^AXJO", ASX: "^AXJO", ESP35: "^IBEX", IBEX: "^IBEX", HK50: "^HSI", EUSTX50: "^STOXX50E", STOXX: "^STOXX50E" };
+var COMM_MAP = { XAUUSD: "GC=F", GOLD: "GC=F", XAGUSD: "SI=F", SILVER: "SI=F", XTIUSD: "CL=F", OIL: "CL=F", WTI: "CL=F", USOIL: "CL=F", XBRUSD: "BZ=F", BRENT: "BZ=F", UKOIL: "BZ=F", NATGAS: "NG=F", XPDUSD: "PA=F", PALLADIUM: "PA=F", XPTUSD: "PL=F", PLATINUM: "PL=F", XCUUSD: "HG=F", COPPER: "HG=F" };
+function classifySym(raw, quoteType) {
+  const b = raw.trim().toUpperCase().replace(/[_\-].*$/, "");
+  if (FUTURES_MAP[b]) {
+    if (["CL", "NG", "MCL", "HG", "PL", "PA", "GC", "SI", "ZC", "ZW", "ZS", "LE", "GF"].includes(b)) return "commodity";
+    if (["6B", "6E", "6J", "6A", "6C", "6S", "6M", "6N"].includes(b)) return "forex_minor";
+    return "index";
   }
+  if (["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD"].includes(b)) return "forex_major";
+  if (COMM_MAP[b]) return "commodity";
+  if (INDEX_MAP[b]) return "index";
+  if (/^(BTC|ETH|XRP|SOL|DOGE|BNB|ADA|MATIC)/.test(b)) return "crypto";
+  if (quoteType === "CRYPTOCURRENCY") return "crypto";
+  if (quoteType === "FUTURE" || quoteType === "INDEX") return "index";
+  const CCY = ["USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD"];
+  if (b.length === 6 && CCY.some((c) => b.startsWith(c)) && CCY.some((c) => b.endsWith(c))) return "forex_minor";
+  return "stock";
+}
 
-  const { assetType, ranges, patches, patchedXml, filename } =
-    await runCalibration(input, { requestUrl: req.url });
-
-  // Load template + build output .sqb
-  let sqbBytes;
-  try {
-    sqbBytes = await loadTemplateSqb(req.url);
-  } catch (err) {
-    return jsonError(502, 'template fetch failed', String(err && err.message || err));
+// data/bsg-core/ranges.mjs
+var BASE_VOL = { forex_major: 6e-3, forex_minor: 9e-3, index: 0.012, crypto: 0.04, commodity: 0.011, stock: 0.015 };
+var BASE_VMUL = { forex_major: 1, forex_minor: 1.2, index: 1.5, crypto: 2.2, commodity: 1.3, stock: 1.2 };
+function tfMult(m) {
+  if (m <= 1) return 0.45;
+  if (m <= 3) return 0.6;
+  if (m <= 5) return 0.72;
+  if (m <= 10) return 0.88;
+  if (m <= 15) return 1;
+  if (m <= 20) return 1.12;
+  if (m <= 30) return 1.28;
+  if (m <= 60) return 1.65;
+  if (m <= 120) return 2;
+  if (m <= 240) return 2.6;
+  if (m <= 480) return 3.2;
+  if (m <= 1440) return 3.2;
+  return 5;
+}
+function computeRanges(tfMins, assetType, dailyVol = 0, strategyMult = 1) {
+  const tm = tfMult(tfMins);
+  const em = tm * strategyMult;
+  let vm = BASE_VMUL[assetType] || 1;
+  if (dailyVol > 0) {
+    const exp = BASE_VOL[assetType] || 0.01;
+    const adj = Math.max(0.5, Math.min(2.5, dailyVol / exp));
+    vm = vm * 0.5 + adj * vm * 0.5;
   }
-
-  const { zipBytes, sha } = await assembleSqb(sqbBytes, patchedXml, {
-    includeOriginalBackup: true,
-    outFilename: filename,
-    patches,
-    ranges,
-  });
-
-  const kitStr = input.kit ? input.kit.join('-') : '';
-
-  return new Response(zipBytes, {
-    status: 200,
-    headers: corsHeaders({
-      'content-type': 'application/zip',
-      'content-disposition': `attachment; filename="${filename}"`,
-      'cache-control': 'public, max-age=300, s-maxage=300',
-      'x-sqb-sha256': sha,
-      'x-sqb-sym': input.sym,
-      'x-sqb-tf': input.tf,
-      'x-sqb-strategy': input.strategy,
-      'x-sqb-kit': kitStr || 'all',
-      'x-sqb-asset-type': assetType,
-      'x-sqb-eff-mult': String(ranges._effMult),
-      'x-sqb-vol-mult': String(ranges._volMult),
-      'x-sqb-tf-mult': String(ranges._tfMult),
-      'x-sqb-patch-count': String(patches.length),
-      'x-sqb-bytes': String(zipBytes.length),
-    }),
+  const sn = (v, s = 1) => Math.max(s, Math.round(v / s) * s);
+  const fn = (v, d = 2) => parseFloat(v.toFixed(d));
+  const P = (base, exp, step = 1) => Math.max(step, Math.round(base * Math.pow(Math.max(em, 0.2), exp) / step) * step);
+  const SESSION_MIN = { stock: 390, index: 390, forex_major: 1440, forex_minor: 1440, crypto: 1440, commodity: 1380 };
+  const session = Math.max(2, Math.round((SESSION_MIN[assetType] || 390) / Math.max(1, tfMins)));
+  return {
+    _tfMult: tm,
+    _volMult: vm,
+    _strategyMult: strategyMult,
+    _effMult: em,
+    cci: { period: { min: P(8, 0.35), max: P(28, 0.35), step: 1 }, level: { min: sn(70 * vm, 5), max: sn(140 * vm, 5), step: 5 } },
+    rsi: { period: { min: P(9, 0.3), max: P(21, 0.3), step: 1 } },
+    stoch: { kPeriod: { min: P(5, 0.35), max: P(14, 0.35), step: 1 }, dPeriod: { min: 3, max: 5, step: 1 }, slowing: { min: 3, max: 5, step: 1 } },
+    macd: { fast: { min: P(8, 0.4), max: P(16, 0.4), step: 1 }, slow: { min: P(18, 0.4), max: P(32, 0.4), step: 1 }, smooth: { min: 7, max: 12, step: 1 } },
+    bb: { period: { min: P(15, 0.5), max: P(30, 0.5), step: 1 }, deviation: { min: fn(Math.max(0.5, 1.4 * vm * 0.7)), max: fn(Math.min(4, 2.5 * vm)), step: 0.1 } },
+    atr: { period: { min: P(10, 0.45), max: P(20, 0.45), step: 1 } },
+    ma: { period: { min: P(8, 0.6), max: P(60, 0.6), step: Math.max(1, sn(em * 0.5)) } },
+    adx: { period: { min: P(10, 0.4), max: P(18, 0.4), step: 1 } },
+    vwap: { period: { min: sn(session * 0.5), max: sn(session * 2, 2), step: Math.max(1, sn(session * 0.15)) } },
+    avwap: { stdDev: { min: fn(Math.max(0.5, 0.8 / vm)), max: fn(Math.min(4, 2.5 * vm)), step: 0.25 } },
+    psar: { step: { min: fn(Math.max(5e-3, 0.01 / vm), 3), max: fn(Math.min(0.06, 0.025 * vm), 3), step: 5e-3 }, maximum: { min: fn(Math.max(0.1, 0.15 / vm)), max: fn(Math.min(0.5, 0.2 * vm + 0.1)), step: 0.05 } },
+    generic: { period: { min: P(9, 0.35), max: P(21, 0.35), step: 1 } },
+    ichimoku: { tenkan: { min: P(6, 0.4), max: P(12, 0.4), step: 1 }, kijun: { min: P(18, 0.4), max: P(34, 0.4), step: 1 }, senkou: { min: P(40, 0.4, 2), max: P(64, 0.4, 2), step: 2 } },
+    kama: { er: { min: P(7, 0.35), max: P(15, 0.35), step: 1 }, short: { min: 2, max: 4, step: 1 }, long: { min: P(22, 0.45, 2), max: P(40, 0.45, 2), step: 2 } },
+    wavetrend: { channel: { min: P(6, 0.35), max: P(14, 0.35), step: 1 }, average: { min: P(18, 0.45, 2), max: P(30, 0.45, 2), step: 2 } },
+    stc: { stoch: { min: P(8, 0.35), max: P(14, 0.35), step: 1 }, fast: { min: P(18, 0.4), max: P(28, 0.4), step: 1 }, slow: { min: P(30, 0.45, 2), max: P(52, 0.45, 2), step: 2 } },
+    laguerre: { gamma: { min: 0.1, max: 0.9, step: 0.05 } }
+  };
+}
+function niceStep(raw) {
+  if (raw <= 1) return 1;
+  if (raw <= 2) return 2;
+  if (raw <= 5) return 5;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const m = raw / pow;
+  return (m <= 2 ? 2 : m <= 5 ? 5 : 10) * pow;
+}
+var isRange = (o) => o && typeof o === "object" && "min" in o && "max" in o && "step" in o;
+var mapTree = (node, fn) => {
+  if (isRange(node)) return fn(node);
+  if (Array.isArray(node)) return node.map((x) => mapTree(x, fn));
+  if (node && typeof node === "object") {
+    const out = {};
+    for (const k of Object.keys(node)) {
+      out[k] = k.startsWith("_") ? node[k] : mapTree(node[k], fn);
+    }
+    return out;
+  }
+  return node;
+};
+var cloneRanges = (r) => mapTree(r, (o) => ({ ...o }));
+function applyDynamicSteps(r) {
+  return mapTree(r, (range) => {
+    const out = { ...range };
+    if (Number.isInteger(out.step) && out.step >= 1) {
+      const spread = out.max - out.min;
+      if (spread / out.step > 60) out.step = niceStep(spread / 60);
+    }
+    return out;
   });
 }
+function applyConstrainers(r) {
+  const out = cloneRanges(r);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (out.stoch?.dPeriod && out.stoch?.kPeriod) {
+    out.stoch.dPeriod.max = clamp(out.stoch.dPeriod.max, 1, out.stoch.kPeriod.max);
+    if (out.stoch.dPeriod.min > out.stoch.dPeriod.max) out.stoch.dPeriod.min = 1;
+  }
+  if (out.macd?.slow && out.macd?.fast) {
+    if (out.macd.slow.min <= out.macd.fast.max) out.macd.slow.min = out.macd.fast.max + out.macd.fast.step;
+    if (out.macd.slow.max <= out.macd.slow.min) out.macd.slow.max = out.macd.slow.min + 5;
+    if (out.macd.smooth) {
+      if (out.macd.smooth.min >= out.macd.slow.min) out.macd.smooth.min = out.macd.slow.min - out.macd.smooth.step;
+      if (out.macd.smooth.max >= out.macd.slow.min) out.macd.smooth.max = Math.max(out.macd.smooth.min + out.macd.smooth.step, out.macd.slow.min - 1);
+    }
+  }
+  if (out.ichimoku) {
+    if (out.ichimoku.kijun.min <= out.ichimoku.tenkan.max) out.ichimoku.kijun.min = out.ichimoku.tenkan.max + out.ichimoku.tenkan.step;
+    if (out.ichimoku.senkou.min <= out.ichimoku.kijun.max) out.ichimoku.senkou.min = out.ichimoku.kijun.max + out.ichimoku.kijun.step;
+  }
+  if (out.kama?.long && out.kama?.short) {
+    if (out.kama.long.min <= out.kama.short.max) out.kama.long.min = out.kama.short.max + out.kama.short.step;
+  }
+  if (out.bb?.deviation) {
+    out.bb.deviation.min = clamp(out.bb.deviation.min, 0.5, 4);
+    out.bb.deviation.max = clamp(out.bb.deviation.max, 0.5, 4);
+    if (out.bb.deviation.min >= out.bb.deviation.max) out.bb.deviation.min = 0.5;
+  }
+  if (out.psar?.step && out.psar?.maximum) {
+    if (out.psar.step.max >= out.psar.maximum.min) {
+      out.psar.step.max = Math.max(out.psar.step.min, out.psar.maximum.min - out.psar.step.step);
+    }
+  }
+  const walk = (obj) => {
+    if (obj && typeof obj === "object" && "min" in obj && "max" in obj) {
+      if (obj.min >= obj.max) obj.max = obj.min + (obj.step || 1);
+      return;
+    }
+    for (const k of Object.keys(obj || {})) {
+      if (k.startsWith("_")) continue;
+      walk(obj[k]);
+    }
+  };
+  walk(out);
+  return out;
+}
+function normalizeRanges(r) {
+  return applyConstrainers(applyDynamicSteps(r));
+}
+
+// data/bsg-core/patch-list.mjs
+function resolveRange(spec, r) {
+  if (typeof spec === "string") {
+    return spec.split(".").reduce((o, k) => o == null ? o : o[k], r);
+  }
+  if (typeof spec === "function") return spec(r);
+  return spec;
+}
+function buildPatchList(r, kitKey = null, overrides = null) {
+  const patches = [];
+  let kits = null;
+  if (kitKey) kits = Array.isArray(kitKey) ? kitKey : [kitKey];
+  for (const [indKey, ind] of Object.entries(INDICATORS)) {
+    if (kits && !kits.some((k) => (ind.kit || []).includes(k))) continue;
+    for (const [param, pSpec] of Object.entries(ind.params)) {
+      const override = overrides && overrides[`${indKey}.${param}`];
+      const range = override || resolveRange(pSpec.range, r);
+      if (!range || range.min == null || range.max == null) continue;
+      const patch = {
+        indKey,
+        label: ind.label,
+        blocks: pSpec.blocks || ind.blocks,
+        param,
+        range
+      };
+      if (override) patch.overridden = true;
+      patches.push(patch);
+    }
+  }
+  return patches;
+}
+
+// data/bsg-core/xml-patcher.mjs
+function escRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+}
+function cssAttrEscape(s) {
+  return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+function applyPatchesToXmlRegex(xmlString, patches) {
+  let xml = xmlString;
+  patches.forEach(({ blocks, param, range }) => {
+    const escapedParam = escRe(param);
+    blocks.forEach((blockKey) => {
+      const escapedKey = escRe(blockKey);
+      const blockRe = new RegExp(
+        `(<Block\\b[^>]*\\bkey="${escapedKey}"[^>]*>[\\s\\S]*?</Block>)`,
+        "g"
+      );
+      xml = xml.replace(blockRe, (blockMatch) => {
+        const paramRe = new RegExp(
+          `(<Param\\b(?=[^>]*\\bkey="${escapedParam}")[^/>]*/>)`,
+          "g"
+        );
+        return blockMatch.replace(
+          paramRe,
+          (paramTag) => paramTag.replace(/\bminValue="[^"]*"/, `minValue="${range.min}"`).replace(/\bmaxValue="[^"]*"/, `maxValue="${range.max}"`).replace(/\bstep="[^"]*"/, `step="${range.step}"`)
+        );
+      });
+    });
+  });
+  return xml;
+}
+function applyPatchesToXml(xmlString, patches) {
+  if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
+    try {
+      const doc2 = new DOMParser().parseFromString(xmlString, "application/xml");
+      const parserError = doc2.querySelector("parsererror");
+      if (parserError) throw new Error("XML inv\xE1lido");
+      for (const { blocks, param, range } of patches) {
+        for (const blockKey of blocks) {
+          const sel = `Block[key="${cssAttrEscape(blockKey)}"]`;
+          for (const blockEl of doc2.querySelectorAll(sel)) {
+            const psel = `Param[key="${cssAttrEscape(param)}"]`;
+            for (const paramEl of blockEl.querySelectorAll(psel)) {
+              paramEl.setAttribute("minValue", range.min);
+              paramEl.setAttribute("maxValue", range.max);
+              paramEl.setAttribute("step", range.step);
+            }
+          }
+        }
+      }
+      return { xmlString: new XMLSerializer().serializeToString(doc2), doc: doc2 };
+    } catch (_) {
+    }
+  }
+  const modXml = applyPatchesToXmlRegex(xmlString, patches);
+  let doc = null;
+  if (typeof DOMParser !== "undefined") {
+    try {
+      const parsed = new DOMParser().parseFromString(modXml, "application/xml");
+      if (!parsed.querySelector("parsererror")) doc = parsed;
+    } catch (_) {
+    }
+  }
+  return { xmlString: modXml, doc };
+}
+function parseDefaultParams(xmlString) {
+  const result = {};
+  const blockRe = /<Block\b[^>]*\bkey="([^"]*)"[^>]*>([\s\S]*?)<\/Block>/g;
+  let m;
+  while (m = blockRe.exec(xmlString)) {
+    const blockKey = m[1];
+    const body = m[2];
+    if (!result[blockKey]) result[blockKey] = {};
+    const paramRe = /<Param\b[^>]*\bkey="([^"]*)"[^>]*\/>/g;
+    let p;
+    while (p = paramRe.exec(body)) {
+      const paramKey = p[1];
+      const tag = p[0];
+      const minM = tag.match(/\bminValue="([^"]*)"/);
+      const maxM = tag.match(/\bmaxValue="([^"]*)"/);
+      const stepM = tag.match(/\bstep="([^"]*)"/);
+      if (!minM && !maxM) continue;
+      result[blockKey][paramKey] = {
+        min: minM ? minM[1] : null,
+        max: maxM ? maxM[1] : null,
+        step: stepM ? stepM[1] : null
+      };
+    }
+  }
+  return result;
+}
+
+// data/bsg-core/zip.mjs
+function u16(b, o) {
+  return b[o] | b[o + 1] << 8;
+}
+function u32(b, o) {
+  return (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+}
+async function inflate(comp) {
+  const ds = new DecompressionStream("deflate-raw");
+  const w = ds.writable.getWriter();
+  w.write(comp);
+  w.close();
+  const ch = [];
+  for await (const c of ds.readable) ch.push(c);
+  const tot = ch.reduce((a, c) => a + c.length, 0);
+  const out = new Uint8Array(tot);
+  let off = 0;
+  for (const c of ch) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+async function deflate(raw) {
+  const cs = new CompressionStream("deflate-raw");
+  const w = cs.writable.getWriter();
+  w.write(raw);
+  w.close();
+  const ch = [];
+  for await (const c of cs.readable) ch.push(c);
+  const tot = ch.reduce((a, c) => a + c.length, 0);
+  const out = new Uint8Array(tot);
+  let off = 0;
+  for (const c of ch) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+var CRC32 = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    t[i] = c;
+  }
+  return (d) => {
+    let c = 4294967295 >>> 0;
+    for (const b of d) c = t[(c ^ b) & 255] ^ c >>> 8;
+    return (c ^ 4294967295) >>> 0;
+  };
+})();
+function le16(v) {
+  return [v & 255, v >> 8 & 255];
+}
+function le32(v) {
+  return [v & 255, v >> 8 & 255, v >> 16 & 255, v >>> 24 & 255];
+}
+async function extractZipEntry(zipBytes) {
+  let eocdOff = -1;
+  for (let i = zipBytes.length - 22; i >= Math.max(0, zipBytes.length - 65558); i--) {
+    if (u32(zipBytes, i) === 101010256) {
+      eocdOff = i;
+      break;
+    }
+  }
+  if (eocdOff < 0) throw new Error("ZIP inv\xE1lido: no se encontr\xF3 EOCD");
+  const cdOff = u32(zipBytes, eocdOff + 16);
+  if (u32(zipBytes, cdOff) !== 33639248) throw new Error("ZIP central directory inv\xE1lido");
+  const method = u16(zipBytes, cdOff + 10);
+  const compSz = u32(zipBytes, cdOff + 20);
+  const cdFnLen = u16(zipBytes, cdOff + 28);
+  const fn = new TextDecoder().decode(zipBytes.slice(cdOff + 46, cdOff + 46 + cdFnLen));
+  const lfhOff = u32(zipBytes, cdOff + 42);
+  const lfhFnLen = u16(zipBytes, lfhOff + 26);
+  const lfhExLen = u16(zipBytes, lfhOff + 28);
+  const dataOff = lfhOff + 30 + lfhFnLen + lfhExLen;
+  const comp = zipBytes.slice(dataOff, dataOff + compSz);
+  const raw = method === 0 ? comp : method === 8 ? await inflate(comp) : (() => {
+    throw new Error(`ZIP method ${method} no soportado`);
+  })();
+  return { filename: fn, raw };
+}
+async function buildZip(entries) {
+  const lfhBlocks = [];
+  const cdBlocks = [];
+  let lfhOffset = 0;
+  for (const { filename, rawBytes } of entries) {
+    const fnBytes = new TextEncoder().encode(filename);
+    const comp = await deflate(rawBytes);
+    const crc = CRC32(rawBytes);
+    const lfh = [
+      80,
+      75,
+      3,
+      4,
+      // local file header signature
+      20,
+      0,
+      // version needed
+      0,
+      0,
+      // flags
+      8,
+      0,
+      // method: DEFLATE
+      0,
+      0,
+      // last mod time
+      0,
+      0,
+      // last mod date
+      ...le32(crc),
+      ...le32(comp.length),
+      ...le32(rawBytes.length),
+      ...le16(fnBytes.length),
+      ...le16(0),
+      // extra field length
+      ...fnBytes
+    ];
+    const cd = [
+      80,
+      75,
+      1,
+      2,
+      // central directory signature
+      20,
+      0,
+      // version made by
+      20,
+      0,
+      // version needed
+      0,
+      0,
+      // flags
+      8,
+      0,
+      // method: DEFLATE
+      0,
+      0,
+      // last mod time
+      0,
+      0,
+      // last mod date
+      ...le32(crc),
+      ...le32(comp.length),
+      ...le32(rawBytes.length),
+      ...le16(fnBytes.length),
+      ...le16(0),
+      // extra field length
+      ...le16(0),
+      // comment length
+      ...le16(0),
+      // disk number start
+      ...le16(0),
+      // internal file attributes
+      ...le32(0),
+      // external file attributes
+      ...le32(lfhOffset),
+      // relative offset of LFH
+      ...fnBytes
+    ];
+    lfhBlocks.push({ lfh, comp });
+    cdBlocks.push(cd);
+    lfhOffset += lfh.length + comp.length;
+  }
+  const cdStart = lfhOffset;
+  const cdSize = cdBlocks.reduce((s, cd) => s + cd.length, 0);
+  const eocd = [
+    80,
+    75,
+    5,
+    6,
+    // end of central dir signature
+    0,
+    0,
+    0,
+    0,
+    // disk numbers
+    entries.length,
+    0,
+    // # entries on this disk
+    entries.length,
+    0,
+    // total # entries
+    ...le32(cdSize),
+    ...le32(cdStart),
+    ...le16(0)
+  ];
+  const total = lfhOffset + cdSize + eocd.length;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const { lfh, comp } of lfhBlocks) {
+    out.set(lfh, pos);
+    pos += lfh.length;
+    out.set(comp, pos);
+    pos += comp.length;
+  }
+  for (const cd of cdBlocks) {
+    out.set(cd, pos);
+    pos += cd.length;
+  }
+  out.set(eocd, pos);
+  return out;
+}
+
+// data/bsg-core/crypto.mjs
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// data/bsg-core/input.mjs
+function parseCalibrateInput(params) {
+  const sym = String(params.sym || "").trim().toUpperCase();
+  const tf = String(params.tf || "").trim().toUpperCase();
+  const strategy = String(params.strategy || "day").trim().toLowerCase();
+  const kitRaw = params.kit;
+  const kit = kitRaw == null || kitRaw === "" || kitRaw === "all" ? null : String(kitRaw).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const dailyVol = params.dailyVol != null && params.dailyVol !== "" ? Number(params.dailyVol) : null;
+  const interval = params.interval ? String(params.interval) : null;
+  const period = params.period ? String(params.period) : null;
+  return { sym, tf, strategy, kit, dailyVol, interval, period };
+}
+function validateCalibrateInput(input) {
+  const errors = [];
+  if (!input.sym) errors.push("sym is required");
+  if (!TF_OPTIONS.find((o) => o.label === input.tf)) {
+    errors.push(`tf must be one of ${TF_OPTIONS.map((o) => o.label).join(", ")}`);
+  }
+  if (!STRATEGY_MODES[input.strategy]) {
+    errors.push(`strategy must be one of ${Object.keys(STRATEGY_MODES).join(", ")}`);
+  }
+  if (input.kit) {
+    for (const k of input.kit) {
+      if (!["trend", "reversion", "breakout", "volatility"].includes(k)) {
+        errors.push(`kit "${k}" must be one of trend, reversion, breakout, volatility, all`);
+      }
+    }
+  }
+  if (input.dailyVol != null && (Number.isNaN(input.dailyVol) || input.dailyVol < 0)) {
+    errors.push("dailyVol must be a non-negative number");
+  }
+  return errors;
+}
+
+// data/bsg-core/sqb.mjs
+async function buildSqb(originalSqbBytes, patchedXmlText, opts = {}) {
+  const { includeOriginalBackup = true, outFilename = null, patches = [], ranges = null } = opts;
+  const decoder = new TextDecoder();
+  const patchedBytes = new TextEncoder().encode(patchedXmlText);
+  let backupEntry = null;
+  try {
+    const original = await extractZipEntry(originalSqbBytes);
+    if (decoder.decode(original.raw) !== patchedXmlText) {
+      backupEntry = { filename: "config.original.xml", rawBytes: original.raw };
+    }
+  } catch (_) {
+  }
+  const mainEntry = { filename: "config.xml", rawBytes: patchedBytes };
+  const entries = includeOriginalBackup && backupEntry ? [mainEntry, backupEntry] : [mainEntry];
+  const zipBytes = await buildZip(entries);
+  return { zipBytes, filename: outFilename, patches, ranges };
+}
+
+// src/lib/template.mjs
+var _sqbCache = null;
+var _sqbFetchPromise = null;
+async function loadTemplateSqb(requestUrl) {
+  if (_sqbCache) return _sqbCache;
+  if (_sqbFetchPromise) return _sqbFetchPromise;
+  const templateUrl = new URL("/BlockSettings.zip", requestUrl).toString();
+  _sqbFetchPromise = fetch(templateUrl).then(async (r) => {
+    if (!r.ok) throw new Error(`Failed to fetch template: ${r.status}`);
+    const buf = await r.arrayBuffer();
+    _sqbCache = new Uint8Array(buf);
+    return _sqbCache;
+  });
+  return _sqbFetchPromise;
+}
+
+// src/lib/pipeline.mjs
+async function runCalibration(input, { requestUrl }) {
+  const tfMins = TF_OPTIONS.find((o) => o.label === input.tf).mins;
+  const strategyMult = STRATEGY_MODES[input.strategy].mult;
+  const assetType = classifySym(input.sym, null);
+  const ranges = normalizeRanges(
+    computeRanges(tfMins, assetType, input.dailyVol || 0, strategyMult)
+  );
+  const patches = buildPatchList(ranges, input.kit);
+  let xmlText = "";
+  let patchedXml = "";
+  let defaults = {};
+  const patchSummary = { total: patches.length, byIndicator: {}, changed: 0, unchanged: 0 };
+  try {
+    const sqbBytes = await loadTemplateSqb(requestUrl);
+    const entry = await extractZipEntry(sqbBytes);
+    xmlText = new TextDecoder().decode(entry.raw);
+    defaults = parseDefaultParams(xmlText);
+    patchedXml = applyPatchesToXml(xmlText, patches).xmlString;
+    const changedBlocks = /* @__PURE__ */ new Set();
+    for (const p of patches) {
+      patchSummary.byIndicator[p.indKey] = (patchSummary.byIndicator[p.indKey] || 0) + 1;
+      for (const b of p.blocks) {
+        const def = defaults[b]?.[p.param];
+        if (!def) continue;
+        if (String(def.min) !== String(p.range.min) || String(def.max) !== String(p.range.max) || String(def.step) !== String(p.range.step)) {
+          changedBlocks.add(b);
+        }
+      }
+    }
+    patchSummary.changed = changedBlocks.size;
+    patchSummary.unchanged = patches.reduce((acc, p) => acc + p.blocks.length, 0) - changedBlocks.size;
+  } catch (_) {
+  }
+  const kitSuffix = input.kit ? "_" + input.kit.join("-") : "";
+  const filename = `BlockSettings_${input.sym}_${input.tf}_${input.strategy}${kitSuffix}.sqb`;
+  return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename };
+}
+async function assembleSqb(sqbBytes, patchedXml, opts = {}) {
+  const { zipBytes } = await buildSqb(sqbBytes, patchedXml, opts);
+  const sha = await sha256Hex(zipBytes);
+  return { zipBytes, sha };
+}
+
+// src/lib/http.mjs
+async function readParams(req) {
+  const url = new URL(req.url);
+  if (req.method.toUpperCase() === "GET") return Object.fromEntries(url.searchParams);
+  const ct = req.headers.get("content-type") || "";
+  if (ct.includes("application/json")) return req.json();
+  if (ct.includes("application/x-www-form-urlencoded")) {
+    return Object.fromEntries(new URLSearchParams(await req.text()));
+  }
+  try {
+    return await req.json();
+  } catch (_) {
+    return Object.fromEntries(url.searchParams);
+  }
+}
+function corsHeaders(extra = {}) {
+  return {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    ...extra
+  };
+}
+function jsonError(status, error, detail) {
+  return new Response(JSON.stringify({ error, detail }), {
+    status,
+    headers: corsHeaders({ "content-type": "application/json" })
+  });
+}
+
+// src/api/calibrate.js
+var config = { runtime: "nodejs" };
+var calibrate_default = {
+  async fetch(req) {
+    if (req.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders() });
+    }
+    let params;
+    try {
+      params = await readParams(req);
+    } catch (err) {
+      return jsonError(400, "invalid request body", String(err && err.message || err));
+    }
+    const input = parseCalibrateInput(params);
+    const errors = validateCalibrateInput(input);
+    if (errors.length) {
+      return jsonError(400, "validation failed", errors.join("; "));
+    }
+    const { assetType, ranges, patches, patchedXml, filename } = await runCalibration(input, { requestUrl: req.url });
+    let sqbBytes;
+    try {
+      sqbBytes = await loadTemplateSqb(req.url);
+    } catch (err) {
+      return jsonError(502, "template fetch failed", String(err && err.message || err));
+    }
+    const { zipBytes, sha } = await assembleSqb(sqbBytes, patchedXml, {
+      includeOriginalBackup: true,
+      outFilename: filename,
+      patches,
+      ranges
+    });
+    const kitStr = input.kit ? input.kit.join("-") : "";
+    return new Response(zipBytes, {
+      status: 200,
+      headers: corsHeaders({
+        "content-type": "application/zip",
+        "content-disposition": `attachment; filename="${filename}"`,
+        "cache-control": "public, max-age=300, s-maxage=300",
+        "x-sqb-sha256": sha,
+        "x-sqb-sym": input.sym,
+        "x-sqb-tf": input.tf,
+        "x-sqb-strategy": input.strategy,
+        "x-sqb-kit": kitStr || "all",
+        "x-sqb-asset-type": assetType,
+        "x-sqb-eff-mult": String(ranges._effMult),
+        "x-sqb-vol-mult": String(ranges._volMult),
+        "x-sqb-tf-mult": String(ranges._tfMult),
+        "x-sqb-patch-count": String(patches.length),
+        "x-sqb-bytes": String(zipBytes.length)
+      })
+    });
+  }
+};
+export {
+  config,
+  calibrate_default as default
+};

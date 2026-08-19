@@ -18,8 +18,8 @@ import {
   parseDefaultParams,
   buildSqb,
   sha256Hex,
-} from '../../data/bsg-core.mjs';
-import { loadTemplateSqb } from './template.mjs';
+} from '@core/bsg-core.mjs';
+import { loadTemplateSqb } from '@lib/template.mjs';
 
 export async function runCalibration(input, { requestUrl }) {
   const tfMins = TF_OPTIONS.find(o => o.label === input.tf).mins;

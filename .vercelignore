@@ -1,7 +1,15 @@
 # Artefactos de dev — el navegador NO los carga en runtime.
 # La app (index.html) solo necesita: index.html, bsg-styles.css,
 # BlockSettings.zip y data/dist/*.js (bundles generados).
-# NOTA: data/*.mjs NO se excluye: los handlers de /api los importan.
+# Las Vercel Functions en api/ son bundles AUTOCONTENIDOS generados por
+# `node tools/build-api.mjs` — no importan módulos externos en runtime,
+# así que src/ y tools/ (el código fuente) no se despliegan.
+
+# Código fuente de las Vercel Functions (el bundle ya está en api/)
+src/
+
+# Herramientas de build (solo dev local)
+tools/
 
 # Tests Node-only (no se ejecutan en el navegador)
 tests/
