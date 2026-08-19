@@ -14,6 +14,9 @@ un `.sqb` parcheado listo para importarlo en SQX.
 | `extracted/USDJPY_M15_patched.xml` | Ejemplo de salida parcheada (USDJPY M15). |
 | `docs/RANGOS_CALIBRACION.md` | Referencia de fórmulas: power-law, tfMult, volMult, VWAP, steps y constrainers. |
 | `docs/INDICATORS.md` | Schema de la tabla declarativa `INDICATORS` (qué bloque parchea qué parámetro). |
+| `api/` | **Bundles autocontenidos** de las Vercel Functions (generados, ver sección "API HTTP"). |
+| `src/` | Código fuente de las Vercel Functions (`src/api/` + `src/lib/`, no se despliega). |
+| `tools/` | Scripts de build (`build-dist.mjs`, `build-api.mjs`, `sqb.mjs`). |
 | `tests/` | Suite Node de tests (ver sección "Validación" abajo). |
 
 > 🤖 **Para IAs (y cualquier mantenedor):** antes de tocar la lógica de
@@ -239,14 +242,36 @@ Ver `tests/README.md` para detalle completo.
 - **Privacidad**: la única llamada externa es a Yahoo Finance (dominio
   `query1.finance.yahoo.com` / `query2.finance.yahoo.com`).
 
-## API HTTP (Vercel Edge runtime)
+## API HTTP (Vercel Node.js runtime)
 
-Además de la UI, la lógica de calibración está expuesta como dos endpoints
-serverless en Vercel Edge runtime. Pensados para IAs, CLIs, y pipelines que
+Además de la UI, la lógica de calibración está expuesta como endpoints
+serverless en Vercel Node.js runtime. Pensados para IAs, CLIs, y pipelines que
 necesitan producir `.sqb` sin abrir el navegador.
 
-Ambos endpoints aceptan `GET` (query string) o `POST` (JSON). CORS abierto
-para que cualquier origen pueda llamarlos.
+Los endpoints aceptan `GET` (query string) o `POST` (JSON). CORS abierto
+para que cualquier origen pueda llamarlos. Se firman con
+`export const config = { runtime: 'nodejs' }` y usan la firma Web
+`export default { fetch(request) { ... } }` (devolviendo un `Response`).
+
+### Arquitectura de build (pre-bundle con esbuild)
+
+Vercel despliega como función **todo** archivo bajo `api/`, y las funciones
+Node.js sin framework no empaquetan los módulos `.mjs` compartidos
+(`data/bsg-core.mjs`, `api/lib/*`). Para evitar el error
+`ERR_MODULE_NOT_FOUND` y los handlers que cuelgan (firma `(req, res)` que
+ignora el `Response`), cada función se **pre-bundlea a un archivo
+autocontenido**:
+
+| Ruta | Contenido |
+|---|---|
+| `src/api/*.js` | Código fuente de las funciones (imports con aliases `@core`/`@lib`) |
+| `src/lib/*.mjs` | Helpers compartidos (pipeline, template, http) |
+| `api/*.js` | **Bundles generados** (autocontenidos) que Vercel despliega |
+| `tools/build-api.mjs` | Script que bundlea `src/api/` → `api/` con esbuild |
+
+**Para cambiar una función:** editá `src/api/*.js`, corré
+`node tools/build-api.mjs` y commiteá los bundles de `api/`. (`src/` y
+`tools/` están excluidos del deploy vía `.vercelignore`.)
 
 ### `POST /api/calibrate`
 
