@@ -1,0 +1,7 @@
+# Archivos GENERADOS por herramientas de build (esbuild). Se escriben con LF.
+# Al marcarlos como `-text` (binario), git NO aplica normalización CRLF
+# (core.autocrlf) a estos archivos, evitando falsos positivos por EOL y que
+# `tools/build-dist.mjs --check` / `test_core_parity.mjs` fallen en Windows.
+data/dist/*.js -text
+api/*.js -text
+api/**/*.js -text

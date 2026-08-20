@@ -69,6 +69,7 @@ export default {
       'x-sqb-tf': input.tf,
       'x-sqb-strategy': input.strategy,
       'x-sqb-kit': kitStr || 'all',
+      'x-sqb-direction': input.direction || 'both',
       'x-sqb-asset-type': assetType,
       'x-sqb-eff-mult': String(ranges._effMult),
       'x-sqb-vol-mult': String(ranges._volMult),

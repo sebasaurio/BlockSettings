@@ -102,7 +102,12 @@ console.log(`  ✓ computeRanges + normalizeRanges parity across ${n} inputs`);
     const bk = dist.buildPatchList(dist.normalizeRanges(dist.computeRanges(60, 'forex_minor', 0.012, 1.8)), k);
     assert.strictEqual(JSON.stringify(bk), JSON.stringify(ak), `buildPatchList kit=${k} diverged`);
   }
-  console.log('  ✓ buildPatchList parity (all kits)');
+  for (const dir of ['long', 'short', 'both']) {
+    const ad = core.buildPatchList(core.normalizeRanges(core.computeRanges(60, 'forex_minor', 0.012, 1.8)), null, null, dir);
+    const bd = dist.buildPatchList(dist.normalizeRanges(dist.computeRanges(60, 'forex_minor', 0.012, 1.8)), null, null, dir);
+    assert.strictEqual(JSON.stringify(bd), JSON.stringify(ad), `buildPatchList direction=${dir} diverged`);
+  }
+  console.log('  ✓ buildPatchList parity (all kits + directions)');
 }
 
 // ── 6. computeSltpRanges parity ───────────────────────────────────────────

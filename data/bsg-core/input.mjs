@@ -7,6 +7,8 @@
 
 import { TF_OPTIONS, STRATEGY_MODES } from '../bsg-data.mjs';
 
+export const DIRECTION_KEYS = ['both', 'long', 'short'];
+
 export function parseCalibrateInput(params) {
   const sym = String(params.sym || '').trim().toUpperCase();
   const tf = String(params.tf || '').trim().toUpperCase();
@@ -14,11 +16,13 @@ export function parseCalibrateInput(params) {
   const kitRaw = params.kit;
   const kit = kitRaw == null || kitRaw === '' || kitRaw === 'all' ? null
             : String(kitRaw).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  const directionRaw = String(params.direction || 'both').trim().toLowerCase();
+  const direction = DIRECTION_KEYS.includes(directionRaw) ? directionRaw : 'both';
   const dailyVol = params.dailyVol != null && params.dailyVol !== ''
                  ? Number(params.dailyVol) : null;
   const interval = params.interval ? String(params.interval) : null;
   const period   = params.period   ? String(params.period)   : null;
-  return { sym, tf, strategy, kit, dailyVol, interval, period };
+  return { sym, tf, strategy, kit, direction, dailyVol, interval, period };
 }
 
 export function validateCalibrateInput(input) {
@@ -36,6 +40,9 @@ export function validateCalibrateInput(input) {
         errors.push(`kit "${k}" must be one of trend, reversion, breakout, volatility, all`);
       }
     }
+  }
+  if (!DIRECTION_KEYS.includes(input.direction)) {
+    errors.push(`direction must be one of ${DIRECTION_KEYS.join(', ')}`);
   }
   if (input.dailyVol != null && (Number.isNaN(input.dailyVol) || input.dailyVol < 0)) {
     errors.push('dailyVol must be a non-negative number');

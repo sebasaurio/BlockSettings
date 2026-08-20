@@ -741,3 +741,93 @@ export const IND_NAME = {
   '#Gamma#':'Gamma','#ATRPeriod#':'ATR Period','#Length#':'Length',
   '#RSIPeriod#':'RSI Period',
 };
+
+// ── DIRECTION (Long / Short / Both) ────────────────────────────────────────
+// Dirección de trading del builder SQX. El AlgoWizard/Build en SQX permite
+// elegir Long, Short o Both; al fijar una dirección solo se usan los bloques
+// de señal de ese lado. En este proyecto la dirección FILTRA la calibración
+// (buildPatchList solo emite parches para bloques de la dirección elegida).
+// NO modifica nodos XML (invariante #6): la dirección real se fija en SQX al
+// importar el .sqb.
+//
+// `DIRECTION_OPTIONS` son las opciones expuestas en la UI/API.
+// `blockDirection()` (en data/bsg-core/patch-list.mjs) autodetecta la
+// dirección de cada bloque por convención de nombre y aplica los overrides
+// manuales de `DIRECTION_OVERRIDES` para los casos ambiguos.
+export const DIRECTION_OPTIONS = [
+  { key: 'both',  label: 'Ambos',   icon: '⇅', desc: 'Bloques long y short (por defecto)' },
+  { key: 'long',  label: 'Solo Longs', icon: '⬆', desc: 'Solo bloques de señal larga / bullish' },
+  { key: 'short', label: 'Solo Shorts', icon: '⬇', desc: 'Solo bloques de señal corta / bearish' },
+];
+
+// Overrides manuales de dirección por bloque. Cualquier bloque NO listado aquí
+// se clasifica por convención de nombre (ver blockDirection en patch-list.mjs).
+// Valores: 'long' | 'short' | 'both'.
+//
+// Nota: `both` incluye bloques calculadora (Indicators.X), comparadores
+// lógicos, time/session y gestión de posición (SL/TP) — se calibran en
+// cualquier dirección.
+export const DIRECTION_OVERRIDES = {
+  // Comparadores lógicos genéricos (se usan igual en long y short)
+  'CrossesAbove': 'both', 'CrossesBelow': 'both',
+  'IsGreater': 'both', 'IsGreaterCount': 'both', 'IsGreaterOrEqual': 'both', 'IsGreaterPercentil': 'both',
+  'IsLower': 'both', 'IsLowerCount': 'both', 'IsLowerOrEqual': 'both', 'IsLowerPercentil': 'both',
+  // "Changes direction" (suben o bajan) — no es long ni short per se
+  'ADXChangesDown': 'both', 'ADXChangesUp': 'both',
+  'ATRChangesDown': 'both', 'ATRChangesUp': 'both',
+  'CCIChangesDown': 'both', 'CCIChangesUp': 'both',
+  'RSIChangesDown': 'both', 'RSIChangesUp': 'both',
+  'StochFastKDown': 'both', 'StochFastKUp': 'both',
+  'StochSlowDChangesDown': 'both', 'StochSlowDChangesUp': 'both',
+  'StochSlowDRising': 'long', 'StochSlowDFalling': 'short',
+  'StochSlowDHigher': 'long', 'StochSlowDLower': 'short',
+  'MACDMainChangesDown': 'both', 'MACDMainChangesUp': 'both',
+  'MACDSignalFalling': 'short', 'MACDSignalRising': 'long',
+  'DEMChangesDown': 'both', 'DEMChangesUp': 'both',
+  'DICrossDown': 'short', 'DICrossUp': 'long',
+  'DIPlusChangesDown': 'both', 'DIPlusChangesUp': 'both',
+  'DIPlusFalling': 'short', 'DIPlusRising': 'long', 'DIPlusHigher': 'long', 'DIPlusLower': 'short',
+  'DIMinusChangesDown': 'both', 'DIMinusChangesUp': 'both',
+  'DIMinusFalling': 'short', 'DIMinusRising': 'long',
+  'StdDevChangesDown': 'both', 'StdDevChangesUp': 'both',
+  'MomChangesDown': 'both', 'MomChangesUp': 'both',
+  'ReflexChangesDirectionDown': 'both', 'ReflexChangesDirectionUP': 'both',
+  'HMAChangesDown': 'both', 'HMAChangesUP': 'both',
+  'OSMAChangesDown': 'both', 'OSMAChangesUp': 'both',
+  'WPRChangesDown': 'both', 'WPRChangesUp': 'both',
+  'WPRCrossDown': 'short', 'WPRCrossUp': 'long', 'WPRFalling': 'short', 'WPRRising': 'long', 'WPRHigher': 'long', 'WPRLower': 'short',
+  'QQEValue1ChangesDown': 'both', 'QQEValue1ChangesUp': 'both',
+  'BEPChangesDown': 'both', 'BEPChangesUp': 'both',
+  'BEPCrossDown': 'short', 'BEPCrossUp': 'long', 'BEPFalling': 'short', 'BEPRising': 'long', 'BEPHigher': 'long', 'BEPLower': 'short',
+  'BUPChangesDown': 'both', 'BUPChangesUp': 'both',
+  'BUPCrossDown': 'short', 'BUPCrossUp': 'long', 'BUPFalling': 'short', 'BUPRising': 'long', 'BUPHigher': 'long', 'BUPLower': 'short',
+  'LaguerreRSIChangesDown': 'both', 'LaguerreRSIChangesUP': 'both',
+  'LaguerreRSICrossDown': 'short', 'LaguerreRSICrossUP': 'long',
+  'AWOChangesDown': 'both', 'AWOChangesUp': 'both',
+  'AWOCrossDown': 'short', 'AWOCrossUp': 'long', 'AWOFalling': 'short', 'AWORising': 'long', 'AWOHigher': 'long', 'AWOLower': 'short',
+  'VortexChangesTrendDown': 'short', 'VortexChangesTrendUP': 'long',
+  'VolumeFalling': 'both', 'VolumeRising': 'both',
+  // Genéricos is*/help del catálogo (no direccionales)
+  'IsDowntrend': 'short', 'IsUptrend': 'long', 'IsFalling': 'both', 'IsRising': 'both',
+  'AlwaysTrue': 'both', 'AlwaysFalse': 'both',
+  // Gestión de posición / órdenes / tiempo (siempre presentes)
+  'EnterAtMarket': 'both', 'EnterAtLimit': 'both', 'EnterAtStop': 'both', 'EnterReverseAtMarket': 'both',
+  'ExitAfterBars.ExitAfterBars': 'both',
+  'StopLoss.StopLoss': 'both', 'ProfitTarget.ProfitTarget': 'both',
+  'TrailingStop.TrailingStop': 'both', 'TrailingStop.TrailingActivation': 'both',
+  'MoveSL2BE.MoveSL2BE': 'both', 'MoveSL2BE.SL2BEAddPips': 'both',
+
+  // Bloques de patrones de DOS estados (barra abre/cierra en relación a un
+  // nivel con contexto Up/Down). Su semántica es contextual → no se filtran
+  // por dirección para no excluir señales útiles.
+  'BBBarClosesAboveUp': 'both', 'BBBarClosesAboveDown': 'both',
+  'BBBarClosesBelowUp': 'both', 'BBBarClosesBelowDown': 'both',
+  'BBBarOpensAboveUp': 'both', 'BBBarOpensAboveDown': 'both',
+  'BBBarOpensBelowUp': 'both', 'BBBarOpensBelowDown': 'both',
+  'KCBarClosesAboveUpper': 'both', 'KCBarClosesAboveLower': 'both',
+  'KCBarClosesBelowUpper': 'both', 'KCBarClosesBelowLower': 'both',
+  'KCBarOpensAboveUpper': 'both', 'KCBarOpensAboveLower': 'both',
+  'KCBarOpensBelowUpper': 'both', 'KCBarOpensBelowLower': 'both',
+  'BarOpensAboveHighest': 'both', 'BarOpensAboveLowest': 'both',
+  'BarOpensBelowHighest': 'both', 'BarOpensBelowLowest': 'both',
+};

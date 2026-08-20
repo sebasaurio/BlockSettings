@@ -16,6 +16,8 @@ export {
   TYPE_NAMES,
   IND_NAME,
   BLOCK_CATALOG,
+  DIRECTION_OPTIONS,
+  DIRECTION_OVERRIDES,
 } from '../bsg-data.mjs';
 
 export {
@@ -65,6 +67,8 @@ export {
   fmtDefVal,
   resolveRange,
   buildPatchList,
+  blockDirection,
+  filterPatchesByDirection,
 } from './patch-list.mjs';
 
 export {

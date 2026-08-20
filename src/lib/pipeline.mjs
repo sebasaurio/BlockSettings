@@ -32,7 +32,7 @@ export async function runCalibration(input, { requestUrl }) {
   const ranges = normalizeRanges(
     computeRanges(tfMins, assetType, input.dailyVol || 0, strategyMult)
   );
-  const patches = buildPatchList(ranges, input.kit);
+  const patches = buildPatchList(ranges, input.kit, null, input.direction);
 
   // Template + defaults + patched XML (best-effort: los rangos calibrados
   // siguen siendo útiles aunque el template no cargue).
@@ -65,7 +65,8 @@ export async function runCalibration(input, { requestUrl }) {
   } catch (_) { /* best-effort */ }
 
   const kitSuffix = input.kit ? '_' + input.kit.join('-') : '';
-  const filename = `BlockSettings_${input.sym}_${input.tf}_${input.strategy}${kitSuffix}.sqb`;
+  const dirSuffix = input.direction && input.direction !== 'both' ? '_' + input.direction : '';
+  const filename = `BlockSettings_${input.sym}_${input.tf}_${input.strategy}${kitSuffix}${dirSuffix}.sqb`;
 
   return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename };
 }

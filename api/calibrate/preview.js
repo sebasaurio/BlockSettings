@@ -558,6 +558,148 @@ var IND_NAME = {
   "#Length#": "Length",
   "#RSIPeriod#": "RSI Period"
 };
+var DIRECTION_OVERRIDES = {
+  // Comparadores lógicos genéricos (se usan igual en long y short)
+  "CrossesAbove": "both",
+  "CrossesBelow": "both",
+  "IsGreater": "both",
+  "IsGreaterCount": "both",
+  "IsGreaterOrEqual": "both",
+  "IsGreaterPercentil": "both",
+  "IsLower": "both",
+  "IsLowerCount": "both",
+  "IsLowerOrEqual": "both",
+  "IsLowerPercentil": "both",
+  // "Changes direction" (suben o bajan) — no es long ni short per se
+  "ADXChangesDown": "both",
+  "ADXChangesUp": "both",
+  "ATRChangesDown": "both",
+  "ATRChangesUp": "both",
+  "CCIChangesDown": "both",
+  "CCIChangesUp": "both",
+  "RSIChangesDown": "both",
+  "RSIChangesUp": "both",
+  "StochFastKDown": "both",
+  "StochFastKUp": "both",
+  "StochSlowDChangesDown": "both",
+  "StochSlowDChangesUp": "both",
+  "StochSlowDRising": "long",
+  "StochSlowDFalling": "short",
+  "StochSlowDHigher": "long",
+  "StochSlowDLower": "short",
+  "MACDMainChangesDown": "both",
+  "MACDMainChangesUp": "both",
+  "MACDSignalFalling": "short",
+  "MACDSignalRising": "long",
+  "DEMChangesDown": "both",
+  "DEMChangesUp": "both",
+  "DICrossDown": "short",
+  "DICrossUp": "long",
+  "DIPlusChangesDown": "both",
+  "DIPlusChangesUp": "both",
+  "DIPlusFalling": "short",
+  "DIPlusRising": "long",
+  "DIPlusHigher": "long",
+  "DIPlusLower": "short",
+  "DIMinusChangesDown": "both",
+  "DIMinusChangesUp": "both",
+  "DIMinusFalling": "short",
+  "DIMinusRising": "long",
+  "StdDevChangesDown": "both",
+  "StdDevChangesUp": "both",
+  "MomChangesDown": "both",
+  "MomChangesUp": "both",
+  "ReflexChangesDirectionDown": "both",
+  "ReflexChangesDirectionUP": "both",
+  "HMAChangesDown": "both",
+  "HMAChangesUP": "both",
+  "OSMAChangesDown": "both",
+  "OSMAChangesUp": "both",
+  "WPRChangesDown": "both",
+  "WPRChangesUp": "both",
+  "WPRCrossDown": "short",
+  "WPRCrossUp": "long",
+  "WPRFalling": "short",
+  "WPRRising": "long",
+  "WPRHigher": "long",
+  "WPRLower": "short",
+  "QQEValue1ChangesDown": "both",
+  "QQEValue1ChangesUp": "both",
+  "BEPChangesDown": "both",
+  "BEPChangesUp": "both",
+  "BEPCrossDown": "short",
+  "BEPCrossUp": "long",
+  "BEPFalling": "short",
+  "BEPRising": "long",
+  "BEPHigher": "long",
+  "BEPLower": "short",
+  "BUPChangesDown": "both",
+  "BUPChangesUp": "both",
+  "BUPCrossDown": "short",
+  "BUPCrossUp": "long",
+  "BUPFalling": "short",
+  "BUPRising": "long",
+  "BUPHigher": "long",
+  "BUPLower": "short",
+  "LaguerreRSIChangesDown": "both",
+  "LaguerreRSIChangesUP": "both",
+  "LaguerreRSICrossDown": "short",
+  "LaguerreRSICrossUP": "long",
+  "AWOChangesDown": "both",
+  "AWOChangesUp": "both",
+  "AWOCrossDown": "short",
+  "AWOCrossUp": "long",
+  "AWOFalling": "short",
+  "AWORising": "long",
+  "AWOHigher": "long",
+  "AWOLower": "short",
+  "VortexChangesTrendDown": "short",
+  "VortexChangesTrendUP": "long",
+  "VolumeFalling": "both",
+  "VolumeRising": "both",
+  // Genéricos is*/help del catálogo (no direccionales)
+  "IsDowntrend": "short",
+  "IsUptrend": "long",
+  "IsFalling": "both",
+  "IsRising": "both",
+  "AlwaysTrue": "both",
+  "AlwaysFalse": "both",
+  // Gestión de posición / órdenes / tiempo (siempre presentes)
+  "EnterAtMarket": "both",
+  "EnterAtLimit": "both",
+  "EnterAtStop": "both",
+  "EnterReverseAtMarket": "both",
+  "ExitAfterBars.ExitAfterBars": "both",
+  "StopLoss.StopLoss": "both",
+  "ProfitTarget.ProfitTarget": "both",
+  "TrailingStop.TrailingStop": "both",
+  "TrailingStop.TrailingActivation": "both",
+  "MoveSL2BE.MoveSL2BE": "both",
+  "MoveSL2BE.SL2BEAddPips": "both",
+  // Bloques de patrones de DOS estados (barra abre/cierra en relación a un
+  // nivel con contexto Up/Down). Su semántica es contextual → no se filtran
+  // por dirección para no excluir señales útiles.
+  "BBBarClosesAboveUp": "both",
+  "BBBarClosesAboveDown": "both",
+  "BBBarClosesBelowUp": "both",
+  "BBBarClosesBelowDown": "both",
+  "BBBarOpensAboveUp": "both",
+  "BBBarOpensAboveDown": "both",
+  "BBBarOpensBelowUp": "both",
+  "BBBarOpensBelowDown": "both",
+  "KCBarClosesAboveUpper": "both",
+  "KCBarClosesAboveLower": "both",
+  "KCBarClosesBelowUpper": "both",
+  "KCBarClosesBelowLower": "both",
+  "KCBarOpensAboveUpper": "both",
+  "KCBarOpensAboveLower": "both",
+  "KCBarOpensBelowUpper": "both",
+  "KCBarOpensBelowLower": "both",
+  "BarOpensAboveHighest": "both",
+  "BarOpensAboveLowest": "both",
+  "BarOpensBelowHighest": "both",
+  "BarOpensBelowLowest": "both"
+};
 
 // data/bsg-core/symbols.mjs
 var FUTURES_MAP = { NQ: "NQ=F", ES: "ES=F", YM: "YM=F", RTY: "RTY=F", CL: "CL=F", GC: "GC=F", SI: "SI=F", NG: "NG=F", ZB: "ZB=F", ZN: "ZN=F", MNQ: "NQ=F", MES: "ES=F", MCL: "CL=F", MGC: "GC=F", "6B": "6B=F", "6E": "6E=F", "6J": "6J=F", "6A": "6A=F", "6C": "6C=F", "6S": "6S=F", "6M": "6M=F", "6N": "6N=F", HG: "HG=F", PL: "PL=F", PA: "PA=F", ZC: "ZC=F", ZW: "ZW=F", ZS: "ZS=F", LE: "LE=F", GF: "GF=F" };
@@ -719,6 +861,30 @@ function normalizeRanges(r) {
 }
 
 // data/bsg-core/patch-list.mjs
+var AMBIG_RE = /AfterOpen|AfterOpenAbove|AfterOpenBelow|AfterOpenDown|AfterOpenUp/;
+var LONG_RE = /(Rising|CrossUp|CrossAbove|AboveZero|Uptrend|Bullish|Higher|Above|UP|OpensAbove|ClosesAbove)/;
+var SHORT_RE = /(Falling|CrossDown|CrossBelow|BelowZero|Downtrend|Bearish|Lower|Below|Down|OpensBelow|ClosesBelow)/;
+function blockDirection(block) {
+  const key = String(block);
+  if (Object.prototype.hasOwnProperty.call(DIRECTION_OVERRIDES, key)) return DIRECTION_OVERRIDES[key];
+  if (AMBIG_RE.test(key)) return "both";
+  if (LONG_RE.test(key)) return "long";
+  if (SHORT_RE.test(key)) return "short";
+  return "both";
+}
+function filterPatchesByDirection(patches, direction) {
+  if (!direction || direction === "both") return patches;
+  const out = [];
+  for (const p of patches) {
+    const kept = (p.blocks || []).filter((b) => {
+      const d = blockDirection(b);
+      return d === "both" || d === direction;
+    });
+    if (!kept.length) continue;
+    out.push(kept === p.blocks ? p : { ...p, blocks: kept });
+  }
+  return out;
+}
 function resolveRange(spec, r) {
   if (typeof spec === "string") {
     return spec.split(".").reduce((o, k) => o == null ? o : o[k], r);
@@ -726,7 +892,7 @@ function resolveRange(spec, r) {
   if (typeof spec === "function") return spec(r);
   return spec;
 }
-function buildPatchList(r, kitKey = null, overrides = null) {
+function buildPatchList(r, kitKey = null, overrides = null, direction = "both") {
   const patches = [];
   let kits = null;
   if (kitKey) kits = Array.isArray(kitKey) ? kitKey : [kitKey];
@@ -747,7 +913,7 @@ function buildPatchList(r, kitKey = null, overrides = null) {
       patches.push(patch);
     }
   }
-  return patches;
+  return filterPatchesByDirection(patches, direction);
 }
 
 // data/bsg-core/xml-patcher.mjs
@@ -905,16 +1071,19 @@ async function extractZipEntry(zipBytes) {
 }
 
 // data/bsg-core/input.mjs
+var DIRECTION_KEYS = ["both", "long", "short"];
 function parseCalibrateInput(params) {
   const sym = String(params.sym || "").trim().toUpperCase();
   const tf = String(params.tf || "").trim().toUpperCase();
   const strategy = String(params.strategy || "day").trim().toLowerCase();
   const kitRaw = params.kit;
   const kit = kitRaw == null || kitRaw === "" || kitRaw === "all" ? null : String(kitRaw).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const directionRaw = String(params.direction || "both").trim().toLowerCase();
+  const direction = DIRECTION_KEYS.includes(directionRaw) ? directionRaw : "both";
   const dailyVol = params.dailyVol != null && params.dailyVol !== "" ? Number(params.dailyVol) : null;
   const interval = params.interval ? String(params.interval) : null;
   const period = params.period ? String(params.period) : null;
-  return { sym, tf, strategy, kit, dailyVol, interval, period };
+  return { sym, tf, strategy, kit, direction, dailyVol, interval, period };
 }
 function validateCalibrateInput(input) {
   const errors = [];
@@ -931,6 +1100,9 @@ function validateCalibrateInput(input) {
         errors.push(`kit "${k}" must be one of trend, reversion, breakout, volatility, all`);
       }
     }
+  }
+  if (!DIRECTION_KEYS.includes(input.direction)) {
+    errors.push(`direction must be one of ${DIRECTION_KEYS.join(", ")}`);
   }
   if (input.dailyVol != null && (Number.isNaN(input.dailyVol) || input.dailyVol < 0)) {
     errors.push("dailyVol must be a non-negative number");
@@ -962,7 +1134,7 @@ async function runCalibration(input, { requestUrl }) {
   const ranges = normalizeRanges(
     computeRanges(tfMins, assetType, input.dailyVol || 0, strategyMult)
   );
-  const patches = buildPatchList(ranges, input.kit);
+  const patches = buildPatchList(ranges, input.kit, null, input.direction);
   let xmlText = "";
   let patchedXml = "";
   let defaults = {};
@@ -989,7 +1161,8 @@ async function runCalibration(input, { requestUrl }) {
   } catch (_) {
   }
   const kitSuffix = input.kit ? "_" + input.kit.join("-") : "";
-  const filename = `BlockSettings_${input.sym}_${input.tf}_${input.strategy}${kitSuffix}.sqb`;
+  const dirSuffix = input.direction && input.direction !== "both" ? "_" + input.direction : "";
+  const filename = `BlockSettings_${input.sym}_${input.tf}_${input.strategy}${kitSuffix}${dirSuffix}.sqb`;
   return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename };
 }
 
@@ -1088,6 +1261,8 @@ var preview_default = {
         strategyMult,
         kit: input.kit,
         kitLabel: input.kit ? input.kit.map((k) => KITS[k]?.label || k).join(" + ") : "Todos",
+        direction: input.direction,
+        directionLabel: { both: "Ambos", long: "Solo Longs", short: "Solo Shorts" }[input.direction] || input.direction,
         assetType,
         assetTypeLabel: { forex_major: "Forex Major", forex_minor: "Forex Minor", index: "\xCDndice / Futuro", crypto: "Crypto", commodity: "Materia Prima", stock: "Acci\xF3n" }[assetType] || assetType,
         recommendedTfs,

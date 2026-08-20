@@ -94,6 +94,8 @@ export default {
       strategyMult,
       kit: input.kit,
       kitLabel: input.kit ? input.kit.map(k => KITS[k]?.label || k).join(' + ') : 'Todos',
+      direction: input.direction,
+      directionLabel: { both: 'Ambos', long: 'Solo Longs', short: 'Solo Shorts' }[input.direction] || input.direction,
       assetType,
       assetTypeLabel: { forex_major:'Forex Major', forex_minor:'Forex Minor', index:'Índice / Futuro', crypto:'Crypto', commodity:'Materia Prima', stock:'Acción' }[assetType] || assetType,
       recommendedTfs,

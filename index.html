@@ -169,6 +169,25 @@
       </div>
     </div>
 
+    <!-- Dirección del builder (Long / Short / Ambos) -->
+    <div class="bsg-card">
+      <div class="bsg-card-title">↕️ Dirección del builder</div>
+      <div style="display:flex;flex-direction:column;gap:5px" role="group" aria-label="Dirección del builder">
+        <button v-for="d in directionOptions" :key="d.key"
+          class="bsg-strat-btn" :class="{active: direction===d.key}"
+          @click="setDirection(d.key)"
+          :title="d.desc"
+          :aria-label="'Dirección ' + d.label"
+          :aria-pressed="direction===d.key">
+          <span class="bsg-strat-icon" aria-hidden="true">{{ d.icon }}</span>
+          <span class="bsg-strat-label">{{ d.label }}</span>
+        </button>
+      </div>
+      <div v-if="direction!=='both'" style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5">
+        La calibración solo incluirá bloques de señal {{ currentDirection.label.toLowerCase() }}. La dirección se fija en SQX al importar.
+      </div>
+    </div>
+
     <!-- Kit de indicadores (F1.5.a: multi-kit) -->
     <div class="bsg-card">
       <div class="bsg-card-title">📦 Kit de indicadores <span style="font-size:10px;color:var(--muted);font-weight:400">(multi-selección)</span></div>
@@ -348,6 +367,9 @@
             &nbsp;·&nbsp; Modo: <strong>{{ currentStrategy.icon }} {{ currentStrategy.label }}</strong>
             <template v-if="activeKit.length">
               &nbsp;·&nbsp; Kit: <strong>{{ activeKit.map(k => KITS[k]?.icon + KITS[k]?.label).join(' + ') }}</strong>
+            </template>
+            <template v-if="direction!=='both'">
+              &nbsp;·&nbsp; Dirección: <strong>{{ currentDirection.icon }} {{ currentDirection.label }}</strong>
             </template>
           </span>
           <span v-if="assetInfo.volRegime" class="bsg-regime-badge" :class="'bsg-regime-' + assetInfo.volRegime.regime"
@@ -836,6 +858,7 @@
               <span class="bsg-history-meta">
                 <span class="bsg-history-tf">{{ entry.tf }}</span>
                 <span class="bsg-history-mode">{{ STRATEGY_MODES[entry.mode]?.icon }} {{ entry.mode }}</span>
+                <span v-if="entry.direction && entry.direction!=='both'" class="bsg-history-kit">{{ (DIRECTION_OPTIONS.find(d=>d.key===entry.direction)||{}).icon }} {{ entry.direction }}</span>
                 <span v-if="entry.kit" class="bsg-history-kit">{{ KITS[entry.kit]?.icon }} {{ entry.kit }}</span>
               </span>
             </div>
@@ -884,6 +907,7 @@
               <span class="bsg-history-meta">
                 <span class="bsg-history-tf">{{ p.sym }} · {{ p.tf }}</span>
                 <span class="bsg-history-mode">{{ STRATEGY_MODES[p.mode]?.icon }} {{ p.mode }}</span>
+                <span v-if="p.direction && p.direction!=='both'" class="bsg-history-kit">{{ (DIRECTION_OPTIONS.find(d=>d.key===p.direction)||{}).icon }} {{ p.direction }}</span>
                 <span v-if="p.kit" class="bsg-history-kit">{{ KITS[p.kit]?.icon }} {{ p.kit }}</span>
               </span>
               <span v-if="p.desc" class="bsg-preset-desc">{{ p.desc }}</span>
@@ -1129,7 +1153,7 @@ const CORS_PROXY     = LOCAL_PROXY ? null : 'https://corsproxy.io/?';
 // compat con el viejo wrapper). Si no está disponible (file:// sin servidor),
 // fallback a {}.
 const BSG_DATA = (typeof window !== 'undefined' && window.BSG_DATA) || {};
-const { SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, INDICATORS, KITS, BLOCK_CATALOG, TYPE_NAMES, IND_NAME } = BSG_DATA;
+const { SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, INDICATORS, KITS, BLOCK_CATALOG, TYPE_NAMES, IND_NAME, DIRECTION_OPTIONS } = BSG_DATA;
 
 // Mantener compatibilidad con código que asume SYMBOL_LIST como objeto no-vacío.
 if (!SYMBOL_LIST || typeof SYMBOL_LIST !== 'object') {
@@ -1471,11 +1495,15 @@ function useCalibration(cfg) {
   const strategyMode = ref('day');
   // F1.5.a: activeKit ahora es array de keys (multi-kit). Vacío = todos.
   const activeKit    = ref([]);
+  // Dirección del builder SQX: 'both' | 'long' | 'short' (filtra calibración).
+  const direction    = ref('both');
 
   const strategyModeList = computed(() => Object.values(STRATEGY_MODES));
   const kitList          = computed(() => Object.values(KITS));
+  const directionOptions = computed(() => DIRECTION_OPTIONS);
   const currentStrategy  = computed(() => STRATEGY_MODES[strategyMode.value] || STRATEGY_MODES.day);
   const currentKit       = computed(() => KITS[activeKit.value[0]] || null);
+  const currentDirection = computed(() => DIRECTION_OPTIONS.find(d => d.key === direction.value) || DIRECTION_OPTIONS[0]);
   // Compat: activeKitKey devuelve array (multi-kit) o null si vacío
   const activeKitKey     = computed(() => activeKit.value.length ? activeKit.value : null);
   // Compat: activeKitStr devuelve string CSV para keys que esperan string
@@ -1521,6 +1549,7 @@ function useCalibration(cfg) {
       localStorage.setItem(STRATEGY_KEY, JSON.stringify({
         strategyMode: strategyMode.value,
         activeKit:    activeKit.value,    // array
+        direction:    direction.value,
       }));
     } catch(_) {}
   }
@@ -1536,6 +1565,7 @@ function useCalibration(cfg) {
                   : (c.activeKit === '' ? [] : [c.activeKit]);
         activeKit.value = arr.filter(k => KITS[k]);
       }
+      if (c.direction && DIRECTION_OPTIONS.some(d => d.key === c.direction)) direction.value = c.direction;
       return true;
     } catch(_) { return false; }
   }
@@ -1561,8 +1591,8 @@ function useCalibration(cfg) {
   }
 
   return {
-    strategyMode, activeKit,
-    strategyModeList, kitList, currentStrategy, currentKit,
+    strategyMode, activeKit, direction,
+    strategyModeList, kitList, directionOptions, currentStrategy, currentKit, currentDirection,
     activeKitKey, activeKitStr,
     // Panel indicadores por kit
     indicatorsPanelOpen, indicatorsByKit,
@@ -1570,6 +1600,7 @@ function useCalibration(cfg) {
     catalogOpen, catalogEntries, catalogTotalBlocks,
     recommendedTFs,
     setStrategyMode: (k) => { strategyMode.value = k; saveStrategy(); },
+    setDirection: (k) => { direction.value = k; saveStrategy(); },
     toggleKit, clearKits,
     loadStrategy,
   };
@@ -1710,6 +1741,7 @@ function usePresets(cfg, cal, asset, table) {
       symType: cfg.selectedSym.value.type,
       tf: cfg.tfLabel.value,
       mode: cal.strategyMode.value,
+      direction: cal.direction.value,
       kit: cal.activeKit.value || null,
       interval: cfg.histInterval.value,
       range: cfg.histRange.value,
@@ -1805,6 +1837,7 @@ function usePresets(cfg, cal, asset, table) {
     cfg.histInterval.value= p.interval || '1d';
     cfg.histRange.value   = p.range || '5y';
     cal.strategyMode.value= p.mode || 'day';
+    if (p.direction && DIRECTION_OPTIONS.some(d => d.key === p.direction)) cal.direction.value = p.direction;
     cal.activeKit.value   = Array.isArray(p.kit) ? p.kit.filter(k => KITS[k]) : (p.kit ? [p.kit] : []);
     cfg.saveConfig();
     cal.saveStrategy();
@@ -1881,7 +1914,7 @@ function useOverrides() {
 // Cachea el ZIP plantilla en memoria la primera vez y aplica los patches
 // actuales para mostrar al usuario qué XML va a generar SQX antes de
 // descargar. Incluye diff contra los valores default.
-function usePreview(asset, overrides=null) {
+function usePreview(asset, cal, overrides=null) {
   const { ref, computed } = Vue;
   const cachedZip = ref(null);          // Uint8Array del ZIP original
   const originalXml = ref(null);        // string del config.xml original
@@ -1917,7 +1950,7 @@ function usePreview(asset, overrides=null) {
         previewIssues.value = ['No se pudo cargar BlockSettings.zip'];
         return;
       }
-      const patches = buildPatchList(asset.ranges.value, asset.activeKitKey?.value, overrides ? overrides.overrides.value : null);
+      const patches = buildPatchList(asset.ranges.value, asset.activeKitKey?.value, overrides ? overrides.overrides.value : null, cal.direction.value);
       const result = applyPatchesToXml(originalXml.value, patches);
       xmlPreview.value = result.xmlString;
       if (result.doc) {
@@ -1992,7 +2025,7 @@ function useTable(cfg, cal, asset, overrides=null) {
   const tableRows = computed(() => {
     if (!asset.ranges.value.cci) return [];
     const overridesMap = overrides ? overrides.overrides.value : null;
-    const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overridesMap);
+    const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overridesMap, cal.direction.value);
     const seen = new Set();
     const rows = [];
     const dp = asset.defaultParams.value || {};
@@ -2485,6 +2518,7 @@ function useUI(cfg, cal, asset, history, onAnalyzeSuccess) {
     }
     cfg.tfLabel.value = entry.tf;
     cal.strategyMode.value = entry.mode;
+    if (entry.direction && DIRECTION_OPTIONS.some(d => d.key === entry.direction)) cal.direction.value = entry.direction;
     cal.activeKit.value = Array.isArray(entry.kit) ? entry.kit.filter(k => KITS[k]) : (entry.kit ? [entry.kit] : []);
     if (entry.interval) cfg.histInterval.value = entry.interval;
     if (entry.range) cfg.histRange.value = entry.range;
@@ -2565,6 +2599,7 @@ function useDownload(cfg, cal, asset, table, ui, overrides=null) {
       symbol: cfg.selectedSym.value?.sym,
       timeframe: cfg.tfLabel.value,
       strategyMode: cal.strategyMode.value,
+      direction: cal.direction.value,
       kit: cal.activeKit.value || null,
       interval: cfg.histInterval.value,
       range: cfg.histRange.value,
@@ -2595,7 +2630,7 @@ function useDownload(cfg, cal, asset, table, ui, overrides=null) {
       const zipBytes = new Uint8Array(await getZipBytes());
       const { filename, raw } = await extractZipEntry(zipBytes);
       const xmlString = new TextDecoder('utf-8').decode(raw);
-      const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null);
+      const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null, cal.direction.value);
       const modResult = applyPatchesToXml(xmlString, patches);
       const modXml = modResult.xmlString;
 
@@ -2622,7 +2657,8 @@ function useDownload(cfg, cal, asset, table, ui, overrides=null) {
       const sym = cfg.selectedSym.value?.sym || 'custom';
       const kitStr = cal.activeKit.value.join('-');
       const kitSuffix = kitStr ? '_' + kitStr : '';
-      const filename2 = `BlockSettings_${sym}_${cfg.tfLabel.value}_${cal.strategyMode.value}${kitSuffix}.sqb`;
+      const dirSuffix = cal.direction.value && cal.direction.value !== 'both' ? '_' + cal.direction.value : '';
+      const filename2 = `BlockSettings_${sym}_${cfg.tfLabel.value}_${cal.strategyMode.value}${kitSuffix}${dirSuffix}.sqb`;
       const blob = new Blob([newZip], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
       const a = Object.assign(document.createElement('a'), { href: url, download: filename2 });
@@ -2866,7 +2902,7 @@ function bsgInit() {
       const ui       = useUI(cfg, cal, asset, history, onAnalyzeSuccess);
       const download = useDownload(cfg, cal, asset, table, ui, overrides); // F1.4
       const presets  = usePresets(cfg, cal, asset, table);   // F1.2
-      const preview  = usePreview(asset, overrides);          // F1.3+F1.4
+      const preview  = usePreview(asset, cal, overrides);       // F1.3+F1.4+F7 (dirección)
       const sqspec   = useSqxSpecs(ui);                       // F5
 
       // ── Tabs de sección de resultados (F6.1) ─────────────────────────
@@ -3008,7 +3044,7 @@ function bsgInit() {
           const templateXml = new TextDecoder('utf-8').decode(entry.raw);
           let xml = templateXml;
           if (sltpAnalyzeMode.value === 'patched') {
-            const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null);
+            const patches = buildPatchList(asset.ranges.value, cal.activeKitKey.value, overrides ? overrides.overrides.value : null, cal.direction.value);
             xml = applyPatchesToXml(templateXml, patches).xmlString;
           }
           const parsed = parseSltpBlockValues(xml);
@@ -3058,6 +3094,7 @@ function bsgInit() {
           type: cfg.selectedSym.value.type,
           tf: cfg.tfLabel.value,
           mode: cal.strategyMode.value,
+          direction: cal.direction.value,
           kit: cal.activeKit.value,
           interval: cfg.histInterval.value,
           range: cfg.histRange.value,
@@ -3265,9 +3302,11 @@ function bsgInit() {
         resultsTab, resultsTabs, onResultsTabKeydown,
         // calibration
         strategyMode: cal.strategyMode, activeKit: cal.activeKit,
+        direction: cal.direction, directionOptions: cal.directionOptions, currentDirection: cal.currentDirection,
         strategyModeList: cal.strategyModeList, kitList: cal.kitList,
         currentStrategy: cal.currentStrategy, currentKit: cal.currentKit,
         activeKitKey: cal.activeKitKey, recommendedTFs: cal.recommendedTFs,
+        setDirection: cal.setDirection,
         toggleKit: cal.toggleKit, clearKits: cal.clearKits,
         // Panel indicadores por kit
         indicatorsPanelOpen: cal.indicatorsPanelOpen, indicatorsByKit: cal.indicatorsByKit,
@@ -3343,6 +3382,7 @@ function bsgInit() {
         exportCSV: download.exportCSV, exportJSON: download.exportJSON,
         // consts del template
         SYMBOL_LIST, TF_OPTIONS, STRATEGY_MODES, KITS, INDICATORS, BLOCK_CATALOG,
+        DIRECTION_OPTIONS,
         fmtDefVal, SENTINEL_VALS,
       };
     }
