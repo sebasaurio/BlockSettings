@@ -361,6 +361,25 @@ var SQX_MAPPER = (() => {
       swapLongUSD: swapNote(swapLongPts),
       swapShortUSD: swapNote(swapShortPts)
     };
+    var bid = num("SYMBOL_BID");
+    var ask = num("SYMBOL_ASK");
+    var hasAskBid = bid > 0 && ask >= bid;
+    var spreadRealPrice = hasAskBid ? ask - bid : int("SYMBOL_SPREAD") * pipTickStep;
+    var spreadSqx = pipTickSize > 0 ? spreadRealPrice / pipTickSize : 0;
+    var spreadCostUSD = spreadSqx * pointValueUSD * pipTickSize;
+    var spreadCoherent = pipTickSize > 0 && spreadPips > 0 ? Math.abs(spreadSqx - spreadPips) / spreadPips <= 0.05 : false;
+    var spreadCheck = {
+      source: hasAskBid ? "askbid" : "spread",
+      bid: fmtNum(bid),
+      ask: fmtNum(ask),
+      spreadRealPrice: fmtNum(spreadRealPrice, 6),
+      pipSize: fmtNum(pipTickSize),
+      spreadSQX: fmtNum(spreadSqx, 4),
+      defaultSpreadPips: fmtNum(spreadPips, 2),
+      pointValueUSD: fmtNum(pointValueUSD),
+      costUSD: fmtNum(spreadCostUSD, 4),
+      coherent: spreadCoherent
+    };
     return {
       instrument: cleanInstrument(symbol, cleanSuffix),
       description: str("SYMBOL_DESCRIPTION"),
@@ -383,7 +402,8 @@ var SQX_MAPPER = (() => {
       decimals: String(digits),
       tripleSwapOn: rolloverDay,
       rolloutHour: defaultRolloutHour,
-      note
+      note,
+      spreadCheck
     };
   }
   var SQX_FIELDS = [

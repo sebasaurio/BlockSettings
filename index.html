@@ -1036,6 +1036,48 @@
       <!-- Estado vacío -->
       <div v-else class="bsg-sqspec-empty">Sin CSV cargado. Arrastra un archivo arriba para ver los campos SQX.</div>
 
+      <!-- Verificación de coherencia del spread (regla SQX) -->
+      <div v-if="sqxSpreadChecks.length" class="bsg-sqspec-spreadcheck">
+        <div class="bsg-sqspec-fx-head">
+          <span>🎯 Check de spread (regla SQX)</span>
+          <span class="bsg-sqspec-fx-hint">Spread SQX = (Ask−Bid)/PipSize · Coste $/lote = Spread SQX × PointValue × PipSize</span>
+        </div>
+        <div class="bsg-sqspec-spreadcheck-grid">
+          <div v-for="c in sqxSpreadChecks" :key="c.symbol" class="bsg-sqspec-spreadcheck-card" :class="c.coherent ? 'ok' : 'warn'">
+            <div class="bsg-sqspec-spreadcheck-sym">{{ c.symbol }}</div>
+            <div class="bsg-sqspec-spreadcheck-status" :class="c.coherent ? 'ok' : 'warn'">
+              {{ c.coherent ? '✓ Coherente' : '⚠ Revisar' }}
+            </div>
+            <div class="bsg-sqspec-spreadcheck-rows">
+              <div class="bsg-sqspec-spreadcheck-row">
+                <span>Spread real (Ask−Bid)</span>
+                <strong>{{ c.source==='askbid' ? (c.bid + ' → ' + c.ask + ' = ' + c.spreadRealPrice) : ('SYMBOL_SPREAD → ' + c.spreadRealPrice) }}</strong>
+              </div>
+              <div class="bsg-sqspec-spreadcheck-row">
+                <span>Pip Size</span>
+                <strong>{{ c.pipSize }}</strong>
+              </div>
+              <div class="bsg-sqspec-spreadcheck-row">
+                <span>Spread SQX</span>
+                <strong>{{ c.spreadSQX }} pips</strong>
+              </div>
+              <div class="bsg-sqspec-spreadcheck-row">
+                <span>Point Value</span>
+                <strong>$ {{ c.pointValueUSD }}</strong>
+              </div>
+              <div class="bsg-sqspec-spreadcheck-row">
+                <span>Coste $ / lote</span>
+                <strong>$ {{ c.costUSD }}</strong>
+              </div>
+              <div class="bsg-sqspec-spreadcheck-row">
+                <span>Default spread (SQX)</span>
+                <strong>{{ c.defaultSpreadPips }} pips</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Broker profile → Instruments.xml -->
       <div v-if="sqxSpecSymbols.length" class="bsg-sqspec-broker">
         <div class="bsg-sqspec-fx-head">
@@ -2313,6 +2355,18 @@ function useSqxSpecs(ui) {
     });
   });
 
+  // Verificación de coherencia del spread por símbolo (regla SQX):
+  //   Spread SQX = (Ask−Bid)/PipSize · Coste $/lote = Spread SQX × PointValue × PipSize
+  const sqxSpreadChecks = computed(() => {
+    const bySym = sqxSpecBySymbol.value;
+    const symbols = sqxSpecSymbols.value;
+    if (!symbols.length) return [];
+    return symbols.map((s) => {
+      const c = bySym[s].spreadCheck || {};
+      return { symbol: s, ...c };
+    });
+  });
+
   function readFile(file) {
     const reader = new FileReader();
     reader.onload = () => {
@@ -2418,7 +2472,7 @@ function useSqxSpecs(ui) {
   return {
     sqxSpecDrag, sqxSpecCleanSuffix, sqxSpecConvertFx,
     sqxFxRates, sqxFxRateList, sqxFxMissing, sqxFxLoading, sqxFxCcies: sqxQuoteCcies,
-    sqxSpecSymbols, sqxSpecTable,
+    sqxSpecSymbols, sqxSpecTable, sqxSpreadChecks,
     onSqxSpecFile, onSqxSpecDrop, onSqxEditChange,
     retryFxRates, setFxRate,
     sqxCopyCell, sqxCopyRow, sqxCopyAll,
@@ -3367,7 +3421,7 @@ function bsgInit() {
         sqxFxRates: sqspec.sqxFxRates, sqxFxRateList: sqspec.sqxFxRateList,
         sqxFxMissing: sqspec.sqxFxMissing, sqxFxLoading: sqspec.sqxFxLoading,
         sqxFxCcies: sqspec.sqxFxCcies,
-        sqxSpecSymbols: sqspec.sqxSpecSymbols, sqxSpecTable: sqspec.sqxSpecTable,
+        sqxSpecSymbols: sqspec.sqxSpecSymbols, sqxSpecTable: sqspec.sqxSpecTable, sqxSpreadChecks: sqspec.sqxSpreadChecks,
         onSqxSpecFile: sqspec.onSqxSpecFile, onSqxSpecDrop: sqspec.onSqxSpecDrop,
         onSqxEditChange: sqspec.onSqxEditChange,
         retryFxRates: sqspec.retryFxRates, setFxRate: sqspec.setFxRate,

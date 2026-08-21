@@ -610,6 +610,28 @@ table.bsg-ranges .bsg-sqspec-copy{width:34px;text-align:center;border-bottom:1px
   white-space:pre;overflow:auto;resize:vertical}
 [data-theme="dark"] .bsg-sqspec-drop-hint{color:var(--muted)}
 
+/* ── SQX Specs: check de spread (regla SQX) ───────── */
+.bsg-sqspec-spreadcheck{margin:14px 0 4px;padding:10px 12px;border:1px solid var(--border);
+  border-radius:8px;background:var(--surface2)}
+.bsg-sqspec-spreadcheck .bsg-sqspec-fx-head{margin-bottom:8px}
+.bsg-sqspec-spreadcheck-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+  gap:8px}
+.bsg-sqspec-spreadcheck-card{border:1px solid var(--border);border-radius:8px;
+  background:var(--surface);padding:8px 10px}
+.bsg-sqspec-spreadcheck-card.ok{border-color:color-mix(in srgb,var(--success) 45%,var(--border))}
+.bsg-sqspec-spreadcheck-card.warn{border-color:color-mix(in srgb,var(--warn,#f59e0b) 60%,var(--border))}
+.bsg-sqspec-spreadcheck-sym{font-size:12px;font-weight:800;color:var(--primary);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bsg-sqspec-spreadcheck-status{display:inline-block;margin-top:2px;font-size:10px;
+  font-weight:700;border-radius:5px;padding:1px 6px}
+.bsg-sqspec-spreadcheck-status.ok{color:var(--success);background:color-mix(in srgb,var(--success) 14%,transparent)}
+.bsg-sqspec-spreadcheck-status.warn{color:var(--warn,#f59e0b);background:color-mix(in srgb,var(--warn,#f59e0b) 14%,transparent)}
+.bsg-sqspec-spreadcheck-rows{display:flex;flex-direction:column;gap:3px;margin-top:6px}
+.bsg-sqspec-spreadcheck-row{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;
+  color:var(--muted)}
+.bsg-sqspec-spreadcheck-row strong{color:var(--text);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  font-weight:600;text-align:right;white-space:nowrap}
+
 /* ── DIALOG (modales) ───────────────────────── */
 .bsg-dialog{border:none;border-radius:12px;padding:22px;max-width:460px;
   width:calc(100vw - 40px);background:var(--surface);color:var(--text);

@@ -382,6 +382,45 @@ var FIAT = new Set(['USD','EUR','GBP','JPY','CHF','AUD','NZD','CAD','CNH','CNY',
       swapShortUSD: swapNote(swapShortPts)
     };
 
+    // ── Check de coherencia del spread (regla SQX) ─────────────────────────
+    // Regla correcta:
+    //   Spread real  = Ask − Bid                    (en unidades de precio)
+    //   Spread SQX   = Spread real / Pip Size       (en pips)
+    //   Coste ($/lote)= Spread SQX × Point Value × Pip Size
+    //                 = Spread real × Point Value   (el Pip Size se cancela)
+    //
+    // Fuente del spread real:
+    //   • Si el CSV trae SYMBOL_BID/SYMBOL_ASK → Ask − Bid (fuente de verdad).
+    //   • Si no → SYMBOL_SPREAD (points) × pipTickStep (precio por point), que
+    //     es el mismo valor que alimenta defaultSpreadPips.
+    // El check compara el Spread SQX resultante contra defaultSpreadPips (lo
+    // que realmente se escribe en SQX) y reporta si son coherentes, más el
+    // coste en $ por lote para cotejar contra lo que reporta MT5.
+    var bid = num('SYMBOL_BID');
+    var ask = num('SYMBOL_ASK');
+    var hasAskBid = bid > 0 && ask >= bid;
+    var spreadRealPrice = hasAskBid
+      ? (ask - bid)
+      : (int('SYMBOL_SPREAD') * pipTickStep);
+    var spreadSqx = pipTickSize > 0 ? spreadRealPrice / pipTickSize : 0;
+    var spreadCostUSD = spreadSqx * pointValueUSD * pipTickSize;
+    // Tolerancia relativa: se considera coherente si no difiere >5%.
+    var spreadCoherent = pipTickSize > 0 && spreadPips > 0
+      ? Math.abs(spreadSqx - spreadPips) / spreadPips <= 0.05
+      : false;
+    var spreadCheck = {
+      source: hasAskBid ? 'askbid' : 'spread',
+      bid: fmtNum(bid),
+      ask: fmtNum(ask),
+      spreadRealPrice: fmtNum(spreadRealPrice, 6),
+      pipSize: fmtNum(pipTickSize),
+      spreadSQX: fmtNum(spreadSqx, 4),
+      defaultSpreadPips: fmtNum(spreadPips, 2),
+      pointValueUSD: fmtNum(pointValueUSD),
+      costUSD: fmtNum(spreadCostUSD, 4),
+      coherent: spreadCoherent
+    };
+
     return {
       instrument: cleanInstrument(symbol, cleanSuffix),
       description: str('SYMBOL_DESCRIPTION'),
@@ -404,7 +443,8 @@ var FIAT = new Set(['USD','EUR','GBP','JPY','CHF','AUD','NZD','CAD','CNH','CNY',
       decimals: String(digits),
       tripleSwapOn: rolloverDay,
       rolloutHour: defaultRolloutHour,
-      note: note
+      note: note,
+      spreadCheck: spreadCheck
     };
   }
 

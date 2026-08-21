@@ -691,5 +691,83 @@ t('swap tipo percentage (mode 7) → valor crudo en porcentaje', () => {
   assert.ok(line.includes('short=&quot;-1.5&quot;'));
 });
 
+console.log('\n═══ check de spread (regla SQX) ═══');
+
+// Helper: añade BID/ASK a un CSV existente reemplazando la línea de un símbolo.
+function withAskBid(csvText, symbol, bid, ask) {
+  const rows = csvText.split('\n');
+  const out = [];
+  for (const line of rows) {
+    if (line.startsWith(symbol + ',')) {
+      out.push(line);
+      out.push(`${symbol},Double,SYMBOL_BID,${bid}`);
+      out.push(`${symbol},Double,SYMBOL_ASK,${ask}`);
+    } else {
+      out.push(line);
+    }
+  }
+  return out.join('\n');
+}
+
+t('XAUUSDm con Ask/Bid → spread SQX = (Ask−Bid)/PipSize y coste $/lote', () => {
+  const csv = withAskBid(XAUUSD_CSV, 'XAUUSDm', '2365.20', '2365.46');
+  const r = mapSymbolToSqx('XAUUSDm', rowToData(csv, 'XAUUSDm'));
+  const c = r.spreadCheck;
+  assert.equal(c.source, 'askbid');
+  assert.equal(c.bid, '2365.2');
+  assert.equal(c.ask, '2365.46');
+  assert.equal(c.spreadRealPrice, '0.26');   // 2365.46 − 2365.20
+  assert.equal(c.pipSize, '0.001');
+  assert.equal(c.spreadSQX, '260');          // 0.26 / 0.001
+  assert.equal(c.defaultSpreadPips, '260');  // coincide con SYMBOL_SPREAD
+  assert.equal(c.pointValueUSD, '100');
+  assert.equal(c.costUSD, '26');             // 260 × 100 × 0.001 = $26/lote
+  assert.equal(c.coherent, true);
+});
+
+t('EURUSD con Ask/Bid coherente → spread SQX = defaultSpreadPips', () => {
+  // EURUSD 5 dígitos: SYMBOL_SPREAD 10 puntos = 1 pip (0.0001). Ask−Bid = 10 ticks.
+  const csv = withAskBid(EURUSD_CSV, 'EURUSD', '1.08500', '1.08510');
+  const r = mapSymbolToSqx('EURUSD', rowToData(csv, 'EURUSD'));
+  const c = r.spreadCheck;
+  assert.equal(c.spreadRealPrice, '0.0001'); // 1.08510 − 1.08500
+  assert.equal(c.pipSize, '0.0001');
+  assert.equal(c.spreadSQX, '1');            // 0.0001 / 0.0001
+  assert.equal(c.defaultSpreadPips, '1');
+  assert.equal(c.costUSD, '10');             // 1 × 100000 × 0.0001 = $10/lote
+  assert.equal(c.coherent, true);
+});
+
+t('EURUSD con Ask/Bid incoherente → coherent=false (detecta discrepancia)', () => {
+  // SYMBOL_SPREAD declara 10 pts (1 pip) pero Ask−Bid = 25 pts (2.5 pips).
+  const csv = withAskBid(EURUSD_CSV, 'EURUSD', '1.08500', '1.08525');
+  const r = mapSymbolToSqx('EURUSD', rowToData(csv, 'EURUSD'));
+  const c = r.spreadCheck;
+  assert.equal(c.spreadSQX, '2.5');          // 0.00025 / 0.0001
+  assert.equal(c.defaultSpreadPips, '1');
+  assert.equal(c.coherent, false);
+  assert.equal(c.costUSD, '25');
+});
+
+t('sin Ask/Bid → fallback a SYMBOL_SPREAD (source=spread, coherente)', () => {
+  const r = mapSymbolToSqx('XAUUSDm', rowToData(XAUUSD_CSV, 'XAUUSDm'));
+  const c = r.spreadCheck;
+  assert.equal(c.source, 'spread');
+  assert.equal(c.bid, '0');
+  assert.equal(c.ask, '0');
+  assert.equal(c.spreadSQX, '260');
+  assert.equal(c.defaultSpreadPips, '260');
+  assert.equal(c.coherent, true);
+});
+
+t('coste $/lote = Spread real × Point Value (el Pip Size se cancela)', () => {
+  const csv = withAskBid(XAUUSD_CSV, 'XAUUSDm', '2365.20', '2365.46');
+  const r = mapSymbolToSqx('XAUUSDm', rowToData(csv, 'XAUUSDm'));
+  const c = r.spreadCheck;
+  const real = parseFloat(c.spreadRealPrice);   // 0.26
+  const pv = parseFloat(c.pointValueUSD);       // 100
+  assert.equal(c.costUSD, String(real * pv));   // 26
+});
+
 console.log(`\n${ok} ok, ${fail} fail`);
 process.exit(fail > 0 ? 1 : 0);
