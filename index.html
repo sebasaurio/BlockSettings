@@ -942,6 +942,24 @@
         para copiar su valor. Commission model se deja vacío (SQX lo rellena desde otra fuente).
       </div>
 
+      <!-- Descarga del script MQL5 -->
+      <div class="bsg-sqspec-download">
+        <div class="bsg-sqspec-download-icon" aria-hidden="true">🧬</div>
+        <div class="bsg-sqspec-download-text">
+          <strong>Descargar el script MT5</strong>
+          <div>
+            <code>SymbolSpecificationsToCSV.mq5</code> — exporta las especificaciones
+            de símbolo a CSV. Cópialo a <code>MQL5\Scripts\</code> en MetaTrader 5,
+            ejecútalo y sube el CSV generado arriba.
+          </div>
+        </div>
+        <button class="bsg-preset-btn" @click="downloadMql5Script"
+          title="Descargar SymbolSpecificationsToCSV.mq5"
+          aria-label="Descargar el script MQL5 SymbolSpecificationsToCSV">
+          ⬇ Descargar .mq5
+        </button>
+      </div>
+
       <!-- Dropzone -->
       <div class="bsg-sqspec-drop"
         :class="{'bsg-sqspec-drop-active': sqxSpecDrag}"
@@ -2467,6 +2485,249 @@ function useSqxSpecs(ui) {
     ui.toast(`Instruments.xml descargado (${sqxXmlSymbols.value.length} instrumentos)`, 'success', '🧬 Specs');
   }
 
+  // ── Descarga del script MQL5 (SymbolSpecificationsToCSV.mq5) ────────────
+  // El contenido se incrusta aquí para que la descarga funcione tanto en la
+  // web como desde file:// (donde fetch() de archivos locales está bloqueado).
+  const MQL5_SCRIPT_FILENAME = 'SymbolSpecificationsToCSV.mq5';
+  const MQL5_SCRIPT_CONTENT = [
+    '//+------------------------------------------------------------------+',
+    '//|                                             SymbolSpecificationsToCSV.mq5',
+    '//|  Script to export every SYMBOL_* property (the same data shown in',
+    '//|  the right-click -> Specification dialog) to CSV.',
+    '//+------------------------------------------------------------------+',
+    '#property copyright "SpecificationToSQX"',
+    '#property version   "1.00"',
+    '#property script_show_inputs',
+    '',
+    'enum ENUM_SYMBOL_SCOPE',
+    '{',
+    '   SCOPE_CURRENT_SYMBOL = 0, // Only the symbol the script is running on',
+    '   SCOPE_MARKET_WATCH   = 1, // Only symbols in Market Watch',
+    '   SCOPE_ALL_SYMBOLS    = 2  // All symbols available on the server',
+    '};',
+    '',
+    'input ENUM_SYMBOL_SCOPE SymbolScope = SCOPE_CURRENT_SYMBOL; // Scope of symbols to export',
+    'input bool              OneFilePerSymbol = false;         // One CSV file per symbol (true) or a single combined CSV (false)',
+    'input string            ExportFolder = "SymbolSpecifications"; // Output folder (inside MQL5\\Files)',
+    'input string            FileSeparator = ",";               // CSV separator ("," or ";")',
+    'input int               MaxPropertyIndex = 128;            // Upper bound for property enumeration',
+    '',
+    'string g_separator;',
+    'int    g_singleFile = INVALID_HANDLE;',
+    '',
+    '//+------------------------------------------------------------------+',
+    'string CleanFileName(string name)',
+    '{',
+    '   string result = name;',
+    '   StringReplace(result, "\\\\", "_");',
+    '   StringReplace(result, "/", "_");',
+    '   StringReplace(result, ":", "_");',
+    '   StringReplace(result, "*", "_");',
+    '   StringReplace(result, "?", "_");',
+    '   StringReplace(result, "<", "_");',
+    '   StringReplace(result, ">", "_");',
+    '   StringReplace(result, "|", "_");',
+    '   return(result);',
+    '}',
+    '',
+    '//+------------------------------------------------------------------+',
+    'void WriteRow(int handle, string symbol, string type, string property, string value)',
+    '{',
+    '   if(g_separator == ",")',
+    '      FileWrite(handle, symbol, type, property, value);',
+    '   else',
+    '   {',
+    '      FileWriteString(handle, symbol + g_separator + type + g_separator + property + g_separator + value + "\\r\\n");',
+    '   }',
+    '}',
+    '',
+    '//+------------------------------------------------------------------+',
+    'void WriteIntegerProperties(string symbol, int handle)',
+    '{',
+    '   for(int i = 0; i < MaxPropertyIndex; i++)',
+    '   {',
+    '      ENUM_SYMBOL_INFO_INTEGER prop = (ENUM_SYMBOL_INFO_INTEGER)i;',
+    '      long value;',
+    '      if(SymbolInfoInteger(symbol, prop, value))',
+    '         WriteRow(handle, symbol, "Integer", EnumToString(prop), (string)value);',
+    '   }',
+    '}',
+    '',
+    '//+------------------------------------------------------------------+',
+    'void WriteDoubleProperties(string symbol, int handle)',
+    '{',
+    '   for(int i = 0; i < MaxPropertyIndex; i++)',
+    '   {',
+    '      ENUM_SYMBOL_INFO_DOUBLE prop = (ENUM_SYMBOL_INFO_DOUBLE)i;',
+    '      double value;',
+    '      if(SymbolInfoDouble(symbol, prop, value))',
+    '         WriteRow(handle, symbol, "Double", EnumToString(prop), DoubleToString(value, 16));',
+    '   }',
+    '}',
+    '',
+    '//+------------------------------------------------------------------+',
+    'void WriteStringProperties(string symbol, int handle)',
+    '{',
+    '   for(int i = 0; i < MaxPropertyIndex; i++)',
+    '   {',
+    '      ENUM_SYMBOL_INFO_STRING prop = (ENUM_SYMBOL_INFO_STRING)i;',
+    '      string value;',
+    '      if(SymbolInfoString(symbol, prop, value))',
+    '         WriteRow(handle, symbol, "String", EnumToString(prop), value);',
+    '   }',
+    '}',
+    '',
+    '//+------------------------------------------------------------------+',
+    '//| SQX derived properties (replicates Update_SQX_Instruments_information) |',
+    '//| Values depend on the broker, so they are read from MT5 and written |',
+    '//| to the CSV for the web app to use as-is (no hardcoded class rule). |',
+    '//+------------------------------------------------------------------+',
+    'double SqxTickStep_CALC(int digits)',
+    '{',
+    '   // SQXInfoScript: tickStep = 10^-DIGITS. It deliberately ignores',
+    '   // SYMBOL_TRADE_TICK_SIZE (considered buggy/unreliable across brokers).',
+    '   switch(digits)',
+    '   {',
+    '      case 0: return(1);',
+    '      case 1: return(0.1);',
+    '      case 2: return(0.01);',
+    '      case 3: return(0.001);',
+    '      case 4: return(0.0001);',
+    '      case 5: return(0.00001);',
+    '      case 6: return(0.000001);',
+    '      case 7: return(0.0000001);',
+    '      case 8: return(0.00000001);',
+    '      default: return(digits > 0 ? MathPow(10, -digits) : 1);',
+    '   }',
+    '}',
+    '',
+    'int SqxTicksPerPip(string symbol)',
+    '{',
+    '   // SQXInfoScript: only Forex (SYMBOL_TRADE_CALC_MODE) uses 10 ticks/pip.',
+    '   // Metals, indices, stocks, crypto, futures and the rest use 1 tick/pip.',
+    '   int calcMode = (int)SymbolInfoInteger(symbol, SYMBOL_TRADE_CALC_MODE);',
+    '   if(calcMode == SYMBOL_CALC_MODE_FOREX || calcMode == SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE)',
+    '      return(10);',
+    '   return(1);',
+    '}',
+    '',
+    'void WriteSqxDerivedProperties(string symbol, int handle)',
+    '{',
+    '   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);',
+    '   double tickStep = SqxTickStep_CALC(digits);',
+    '   int ticksPerPip = SqxTicksPerPip(symbol);',
+    '   double pipSize = NormalizeDouble(tickStep * ticksPerPip, 8);',
+    '',
+    '   WriteRow(handle, symbol, "Integer", "SQX_DIGITS", (string)digits);',
+    '   WriteRow(handle, symbol, "Double",  "SQX_TICK_STEP", DoubleToString(tickStep, 8));',
+    '   WriteRow(handle, symbol, "Integer", "SQX_TICKS_PER_PIP", (string)ticksPerPip);',
+    '   WriteRow(handle, symbol, "Double",  "SQX_PIP_SIZE", DoubleToString(pipSize, 8));',
+    '}',
+    '',
+    '//+------------------------------------------------------------------+',
+    '//| Script program start function                                    |',
+    '//+------------------------------------------------------------------+',
+    'void OnStart()',
+    '{',
+    '   g_separator = FileSeparator;',
+    '   if(g_separator == "")',
+    '      g_separator = ",";',
+    '',
+    '   string symbols[];',
+    '   if(SymbolScope == SCOPE_CURRENT_SYMBOL)',
+    '   {',
+    '      ArrayResize(symbols, 1);',
+    '      symbols[0] = _Symbol;',
+    '   }',
+    '   else',
+    '   {',
+    '      bool marketWatch = (SymbolScope == SCOPE_MARKET_WATCH);',
+    '      int total = SymbolsTotal(marketWatch);',
+    '      if(total <= 0)',
+    '      {',
+    '         Print("No symbols found for the selected scope.");',
+    '         return;',
+    '      }',
+    '',
+    '      ArrayResize(symbols, total);',
+    '      int count = 0;',
+    '      for(int i = 0; i < total; i++)',
+    '      {',
+    '         string symbol = SymbolName(i, marketWatch);',
+    '         if(symbol != "")',
+    '         {',
+    '            symbols[count] = symbol;',
+    '            count++;',
+    '         }',
+    '      }',
+    '      ArrayResize(symbols, count);',
+    '   }',
+    '',
+    '   int fileFlags = FILE_WRITE | FILE_CSV | FILE_ANSI;',
+    '   if(OneFilePerSymbol)',
+    '   {',
+    '      for(int i = 0; i < ArraySize(symbols); i++)',
+    '      {',
+    '         string symbol = symbols[i];',
+    '         string path = ExportFolder + "\\\\" + CleanFileName(symbol) + ".csv";',
+    '         int handle = FileOpen(path, fileFlags, g_separator);',
+    '         if(handle == INVALID_HANDLE)',
+    '         {',
+    '            Print("Failed to open file for ", symbol, " -> ", GetLastError());',
+    '            continue;',
+    '         }',
+    '',
+    '         WriteRow(handle, "Symbol", "Type", "Property", "Value");',
+    '',
+    '         WriteIntegerProperties(symbol, handle);',
+    '         WriteDoubleProperties(symbol, handle);',
+    '         WriteStringProperties(symbol, handle);',
+    '         WriteSqxDerivedProperties(symbol, handle);',
+    '         FileClose(handle);',
+    '      }',
+    '   }',
+    '   else',
+    '   {',
+    '      string path = ExportFolder + "\\\\AllSymbols.csv";',
+    '      g_singleFile = FileOpen(path, fileFlags, g_separator);',
+    '      if(g_singleFile == INVALID_HANDLE)',
+    '      {',
+    '         Print("Failed to open file ", path, " -> ", GetLastError());',
+    '         return;',
+    '      }',
+    '',
+    '      WriteRow(g_singleFile, "Symbol", "Type", "Property", "Value");',
+    '',
+    '      for(int i = 0; i < ArraySize(symbols); i++)',
+    '      {',
+    '         WriteIntegerProperties(symbols[i], g_singleFile);',
+    '         WriteDoubleProperties(symbols[i], g_singleFile);',
+    '         WriteStringProperties(symbols[i], g_singleFile);',
+    '         WriteSqxDerivedProperties(symbols[i], g_singleFile);',
+    '      }',
+    '',
+    '      FileClose(g_singleFile);',
+    '   }',
+    '',
+    '   Print("Export finished. Files written to ", ExportFolder, " inside MQL5\\\\Files");',
+    '}',
+    '//+------------------------------------------------------------------+',
+    ''
+  ].join('\n');
+
+  function downloadMql5Script() {
+    const blob = new Blob([MQL5_SCRIPT_CONTENT], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = MQL5_SCRIPT_FILENAME;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    ui.toast('Script MQL5 descargado', 'success', '🧬 Specs');
+  }
+
   async function copyText(text, msg) {
     const ok = await ui.copyToClipboard(text);
     ui.toast(ok ? msg : 'No se pudo copiar', ok ? 'success' : 'error', '🧬 Specs');
@@ -2481,6 +2742,7 @@ function useSqxSpecs(ui) {
     sqxCopyCell, sqxCopyRow, sqxCopyAll,
     sqxBroker, sqxPreviewXml, sqxInstrumentsXml, downloadInstrumentsXml,
     sqxXmlSymSel, sqxXmlSymbols, sqxXmlCount, sqxToggleXmlSym, sqxXmlSetAll,
+    downloadMql5Script,
   };
 }
 

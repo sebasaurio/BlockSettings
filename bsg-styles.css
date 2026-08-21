@@ -535,6 +535,14 @@ table.bsg-ranges tr.group-start td{border-top:2px solid var(--border)}
 .bsg-sqspec-drop-text{font-size:12px;color:var(--text)}
 .bsg-sqspec-drop-text strong{font-weight:700}
 .bsg-sqspec-drop-hint{font-size:10px;color:var(--muted);margin-top:5px}
+.bsg-sqspec-download{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px;
+  background:var(--surface2)}
+.bsg-sqspec-download-icon{font-size:22px}
+.bsg-sqspec-download-text{flex:1;font-size:11px;color:var(--muted);line-height:1.5;min-width:180px}
+.bsg-sqspec-download-text strong{font-size:12px;color:var(--text)}
+.bsg-sqspec-download code{font-size:10px;background:var(--surface);border:1px solid var(--border);
+  border-radius:4px;padding:0 4px;color:var(--label)}
 .bsg-sqspec-options{display:flex;align-items:center;justify-content:space-between;
   gap:10px;flex-wrap:wrap;margin:12px 0 6px}
 .bsg-sqspec-toggle{display:flex;align-items:center;gap:6px;font-size:11px;
