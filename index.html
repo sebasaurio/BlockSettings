@@ -1087,14 +1087,17 @@
 
         <!-- Selección de símbolos a incluir en el XML -->
         <div class="bsg-sqspec-symsel">
-          <div class="bsg-sqspec-fx-head">
-            <span>📌 Símbolos incluidos</span>
-            <span class="bsg-sqspec-fx-hint">{{ sqxXmlCount }} de {{ sqxSpecSymbols.length }} seleccionados</span>
-            <button class="bsg-preset-btn" @click="sqxXmlSetAll(true)">Todos</button>
-            <button class="bsg-preset-btn" @click="sqxXmlSetAll(false)">Ninguno</button>
+          <div class="bsg-sqspec-symsel-head">
+            <span class="bsg-sqspec-symsel-title">📌 Símbolos incluidos</span>
+            <span class="bsg-sqspec-symsel-count">{{ sqxXmlCount }}/{{ sqxSpecSymbols.length }} seleccionados</span>
+            <div class="bsg-sqspec-symsel-actions">
+              <button class="bsg-preset-btn" @click="sqxXmlSetAll(true)">Todos</button>
+              <button class="bsg-preset-btn" @click="sqxXmlSetAll(false)">Ninguno</button>
+            </div>
           </div>
           <div class="bsg-sqspec-symsel-list">
-            <label v-for="s in sqxSpecSymbols" :key="s" class="bsg-sqspec-toggle bsg-sqspec-symsel-item">
+            <label v-for="s in sqxSpecSymbols" :key="s" class="bsg-sqspec-symsel-item"
+              :class="{ checked: sqxXmlSymSel[s] !== false }">
               <input type="checkbox" :checked="sqxXmlSymSel[s] !== false" @change="sqxToggleXmlSym(s)" />
               <span>{{ s }}</span>
             </label>
