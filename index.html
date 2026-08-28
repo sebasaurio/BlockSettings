@@ -614,12 +614,30 @@
               :title="'ATR de Wilder(' + sltpMeta.atrPeriod + ') calculado sobre el timeframe de trading real.'">✓ ATR real (intraday)</span>
             <span v-else-if="sltpMeta.atrSource === 'daily'" class="bsg-atr-real"
               :title="'ATR diario de Wilder escalado por √(tf/session) — el fetch intraday falló.'">✓ ATR real (diario)</span>
-            <span v-else class="bsg-muted-sub"
-              title="No se pudo descargar OHLC al timeframe de trading (offline/cache). Se usó la estimación σ×√tf.">· estimado</span>
+            <span v-else class="bsg-ref-warn"
+              title="No se pudo descargar OHLC al timeframe de trading (offline/proxy caído). SL/TP con estimación σ×√tf sobre vol base — los valores NO reflejan la volatilidad real del mercado. Revisa la conexión o el proxy.">⚠ estimado (sin datos)</span>
           </span>
           <span v-if="sltpMeta.pipOverride" class="bsg-atr-real"
             title="Pip/tick con override manual del usuario.">⚙ pip override</span>
           <span>Eff mult: <strong>{{ fmtNum(sltpMeta.effMult) }}×</strong></span>
+          <span v-if="sltpMeta.metrics && sltpMeta.metrics.adx != null" class="bsg-mkt-metric"
+            :title="'ADX(14) sobre el timeframe de trading: fuerza de tendencia. >25 tendencia fuerte, <18 rango. Dirección (DI+ vs DI-): ' + (sltpMeta.metrics.trendDir === 'up' ? 'alcista' : 'bajista') + '.'">
+            ADX <strong>{{ sltpMeta.metrics.adx }}</strong> {{ sltpMeta.metrics.trendDir === 'up' ? '↑' : '↓' }}</span>
+          <span v-if="sltpMeta.metrics && sltpMeta.metrics.bbPct != null" class="bsg-mkt-metric"
+            :title="'Percentil del ancho de Bollinger(20,2): <25 squeeze (riesgo de breakout, SL más holgado), >75 expansión.'">
+            BB% <strong>{{ fmtPct(sltpMeta.metrics.bbPct) }}</strong><span v-if="sltpMeta.metrics.squeeze" class="bsg-muted-sub"> (squeeze)</span></span>
+          <span v-if="sltpMeta.metrics && sltpMeta.metrics.volPct != null" class="bsg-mkt-metric"
+            title="Percentil del ATR actual frente a su distribución histórica en el timeframe de trading (0-100%).">
+            Vol% <strong>{{ fmtPct(sltpMeta.metrics.volPct) }}</strong></span>
+          <span v-if="sltpMeta.metrics && sltpMeta.metrics.volChange != null" class="bsg-mkt-metric"
+            :title="'Cambio de volatilidad reciente: ATR medio de las últimas 10 barras vs las 10 previas. >1.3 vol subiendo → periodo ATR más corto (reacción rápida); <0.75 calmando → más largo. Ajusta la fila ATR period de los perfiles dinámicos.'">
+            VolΔ <strong>{{ sltpMeta.metrics.volChange }}×</strong></span>
+          <span v-if="sltpMeta.metrics && sltpMeta.metrics.swingAtr != null" class="bsg-mkt-metric"
+            title="Rango del último swing high/low en múltiplos de ATR. Es la base del perfil Estructura (Swing).">
+            Swing <strong>{{ sltpMeta.metrics.swingAtr }}×</strong></span>
+          <span v-if="sltpMeta.metrics && sltpMeta.metrics.mfeP65 != null" class="bsg-mkt-metric"
+            :title="'MFE p65: hasta dónde llegó el precio a favor (en ×ATR) dentro del horizonte de salida, medido sobre ' + sltpMeta.metrics.mfeSamples + ' ventanas del historial real. TP del perfil Estructura (MFE/MAE); el SL sale del MAE típico (p30-p50) — TP alcanzable el 45-65% de las veces.'">
+            MFE <strong>{{ sltpMeta.metrics.mfeP65 }}×</strong><span class="bsg-muted-sub"> ({{ sltpMeta.metrics.mfeSamples }})</span></span>
         </div>
 
         <div v-if="sltpSuggestionMeta" class="bsg-sltp-suggest"
@@ -632,8 +650,18 @@
             title="Aplicar el perfil sugerido" aria-label="Aplicar perfil sugerido">aplicar</button>
         </div>
 
+        <div class="bsg-sltp-profiles bsg-rr-row">
+          <span class="bsg-rr-label" title="Riesgo:Recompensa — TP = SL × R:R. El R:R efectivo puede ser menor si el mercado (MFE) no da para más.">R:R</span>
+          <button v-for="o in SLTP_RR_OPTIONS" :key="o.key"
+            class="bsg-toggle-btn bsg-profile-chip bsg-rr-chip"
+            :class="{ active: sltpRr === o.value }"
+            @click="sltpRr = o.value" :title="o.desc" :aria-label="o.label">
+            {{ o.label }}
+          </button>
+        </div>
+
         <div class="bsg-sltp-profiles">
-          <button v-for="p in SLTP_PROFILES" :key="p.key"
+          <button v-for="p in sltpAllProfiles" :key="p.key"
             class="bsg-toggle-btn bsg-profile-chip"
             :class="{
               active: sltpProfile === p.key,
@@ -1211,6 +1239,36 @@ const LOCAL_PROXY    = (BSG_PROXY_MODE === 'local' || (BSG_PROXY_MODE === 'auto'
   : null;
 const CORS_PROXY     = LOCAL_PROXY ? null : 'https://corsproxy.io/?';
 
+// fetchYahooChart: descarga el endpoint /v8/finance/chart de Yahoo probando
+// candidatos en orden según el entorno:
+//   • file:// → Yahoo DIRECTO primero: Yahoo responde `ACAO: null`, que casa
+//     con el Origin "null" de file:// — el proxy externo no hace falta.
+//     corsproxy.io queda solo como fallback legacy (hoy devuelve 403).
+//   • https (hosting con /api/yahoo) → proxy local primero (server-side, sin
+//     CORS); directo como fallback por si la función serverless cae.
+// Devuelve el JSON parseado (chart.result[0] presente) o null si fallan todos.
+async function fetchYahooChart(path) {
+  const hosts = ['query1', 'query2'];
+  const urls = [];
+  const direct = (h) => `https://${h}.finance.yahoo.com/v8/finance/${path}`;
+  if (LOCAL_PROXY) {
+    for (const h of hosts) urls.push(`${LOCAL_PROXY}?url=${encodeURIComponent(direct(h))}`);
+    for (const h of hosts) urls.push(direct(h));
+  } else {
+    if (BSG_PROXY_MODE !== 'external') for (const h of hosts) urls.push(direct(h));
+    if (CORS_PROXY) for (const h of hosts) urls.push(CORS_PROXY + encodeURIComponent(direct(h)));
+  }
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (j?.chart?.result?.[0]) return j;
+    } catch (_) { continue; }
+  }
+  return null;
+}
+
 // ── DATOS ──────────────────────────────────────────────────────────────────
 // F3 (refactor): constantes expuestas por data/dist/bsg-core.js (window.BSG_DATA,
 // compat con el viejo wrapper). Si no está disponible (file:// sin servidor),
@@ -1271,7 +1329,7 @@ const {
   toYahooSym, classifySym, computeVolRegime,
   BASE_VOL, BASE_VMUL, tfMult,
   computeRanges, applyDynamicSteps, applyConstrainers, niceStep,
-  REF_PRICE, SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
+  REF_PRICE, SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER, SLTP_DYNAMIC_PROFILES, SLTP_RR_OPTIONS, SLTP_RR_DEFAULT,
   SLTP_SESSION_MIN, PIP_SIZES,
   computeSltpRanges, computeWilderAtr, resampleBars, sltpIntervalFor,
   recommendSltpProfile, pipSizeFor,
@@ -1302,34 +1360,24 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
   if (cached) {
     return { ...cached, cached: true };
   }
-  // 2) Fetch desde Yahoo
-  for (const host of ['query1','query2']) {
-    try {
-      const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`;
-      const url = LOCAL_PROXY
-        ? `${LOCAL_PROXY}?url=${encodeURIComponent(yahooUrl)}`
-        : CORS_PROXY
-          ? CORS_PROXY + encodeURIComponent(yahooUrl)
-          : yahooUrl;
-      const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
-      if (!r.ok) continue;
-      const j = await r.json();
-      const res = j.chart?.result?.[0]; if (!res) continue;
-      const closes = (res.indicators?.quote?.[0]?.close||[]).filter(Boolean);
-      let annualVol=0, dailyVol=0;
-      if (closes.length>5) {
-        const rets=[];
-        for(let i=1;i<closes.length;i++) rets.push(Math.log(closes[i]/closes[i-1]));
-        const mean=rets.reduce((a,b)=>a+b,0)/rets.length;
-        const wVol=Math.sqrt(rets.reduce((a,b)=>a+(b-mean)**2,0)/rets.length);
-        annualVol=wVol*Math.sqrt(f.perYear); dailyVol=wVol/Math.sqrt(f.perDay);
-      }
-      const assetType=knownType||classifySym(rawSym,res.meta.quoteType);
-      const volRegime = computeVolRegime(closes);
-      const result = {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,lastPrice:closes.length?closes[closes.length-1]:0,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime,cached:false};
-      setYahooCache(ys, interval, range, result);
-      return result;
-    } catch(_){continue;}
+  // 2) Fetch desde Yahoo (candidatos según entorno — ver fetchYahooChart)
+  const j = await fetchYahooChart(`chart/${ys}?interval=${interval}&range=${range}&includePrePost=false`);
+  if (j) {
+    const res = j.chart?.result?.[0];
+    const closes = (res?.indicators?.quote?.[0]?.close||[]).filter(Boolean);
+    let annualVol=0, dailyVol=0;
+    if (closes.length>5) {
+      const rets=[];
+      for(let i=1;i<closes.length;i++) rets.push(Math.log(closes[i]/closes[i-1]));
+      const mean=rets.reduce((a,b)=>a+b,0)/rets.length;
+      const wVol=Math.sqrt(rets.reduce((a,b)=>a+(b-mean)**2,0)/rets.length);
+      annualVol=wVol*Math.sqrt(f.perYear); dailyVol=wVol/Math.sqrt(f.perDay);
+    }
+    const assetType=knownType||classifySym(rawSym,res.meta.quoteType);
+    const volRegime = computeVolRegime(closes);
+    const result = {found:true,yahooSym:ys,interval,range,annualVol,dailyVol,lastPrice:closes.length?closes[closes.length-1]:0,dataPoints:closes.length,assetType,typeName:TYPE_NAMES[assetType],volRegime,cached:false};
+    setYahooCache(ys, interval, range, result);
+    return result;
   }
   const assetType=knownType||classifySym(rawSym,'');
   return {found:false,yahooSym:ys,interval,range,annualVol:0,dailyVol:0,lastPrice:0,dataPoints:0,assetType,typeName:TYPE_NAMES[assetType],volRegime:null,cached:false};
@@ -1337,7 +1385,9 @@ async function fetchAssetInfo(rawSym, knownType, interval='1d', range='5y') {
 
 // fetchSltpRealAtr: descarga OHLC al timeframe de trading real (intervalo
 // Yahoo mapeado por sltpIntervalFor), re-muestrea si hace falta y calcula el
-// ATR de Wilder. Devuelve {atr, atrPeriod, interval, range, source} o null.
+// ATR de Wilder. Devuelve {atr, atrPeriod, interval, range, bars, source} o
+// null — `bars` es el array OHLC re-muestreado, reutilizado por el análisis
+// de mercado de los perfiles dinámicos SL/TP (market.mjs) sin fetch extra.
 // F5: si el fetch intraday falla, cae a barras diarias (1d/5y) y escala el
 // ATR diario por √(tfMins/session) — source 'intraday' | 'daily'.
 // Se usa para preferir ATR real sobre la estimación en computeSltpRanges.
@@ -1346,32 +1396,20 @@ async function fetchSltpRealAtr(rawSym, tfMins, assetType) {
   const { interval, range, resample } = sltpIntervalFor(tfMins);
 
   const fetchBars = async (intv, rng) => {
-    for (const host of ['query1','query2']) {
-      try {
-        const yahooUrl = `https://${host}.finance.yahoo.com/v8/finance/chart/${ys}?interval=${intv}&range=${rng}&includePrePost=false`;
-        const url = LOCAL_PROXY
-          ? `${LOCAL_PROXY}?url=${encodeURIComponent(yahooUrl)}`
-          : CORS_PROXY
-            ? CORS_PROXY + encodeURIComponent(yahooUrl)
-            : yahooUrl;
-        const r = await fetch(url, {signal:AbortSignal.timeout(10000)});
-        if (!r.ok) continue;
-        const j = await r.json();
-        const res = j.chart?.result?.[0]; if (!res) continue;
-        const q = res.indicators?.quote?.[0] || {};
-        const opens=q.open||[], highs=q.high||[], lows=q.low||[], closes=q.close||[];
-        const n=Math.min(opens.length,highs.length,lows.length,closes.length);
-        if (n < 20) continue;
-        let bars=[];
-        for(let i=0;i<n;i++){
-          const o=opens[i],h=highs[i],l=lows[i],c=closes[i];
-          if(o==null||h==null||l==null||c==null)continue;
-          bars.push({o,h,l,c});
-        }
-        return bars;
-      } catch(_){continue;}
+    const j = await fetchYahooChart(`chart/${ys}?interval=${intv}&range=${rng}&includePrePost=false`);
+    if (!j) return null;
+    const res = j.chart?.result?.[0];
+    const q = res.indicators?.quote?.[0] || {};
+    const opens=q.open||[], highs=q.high||[], lows=q.low||[], closes=q.close||[];
+    const n=Math.min(opens.length,highs.length,lows.length,closes.length);
+    if (n < 20) return null;
+    let bars=[];
+    for(let i=0;i<n;i++){
+      const o=opens[i],h=highs[i],l=lows[i],c=closes[i];
+      if(o==null||h==null||l==null||c==null)continue;
+      bars.push({o,h,l,c});
     }
-    return null;
+    return bars;
   };
 
   // Camino 1: barras del timeframe de trading (re-muestreadas si aplica).
@@ -1379,7 +1417,7 @@ async function fetchSltpRealAtr(rawSym, tfMins, assetType) {
   if (bars) {
     const eff = resample ? resampleBars(bars, resample) : bars;
     const atr = computeWilderAtr(eff, 14);
-    if (atr > 0) return { atr, atrPeriod: 14, interval, range, bars: eff.length, source: 'intraday' };
+    if (atr > 0) return { atr, atrPeriod: 14, interval, range, bars: eff, source: 'intraday' };
   }
 
   // Camino 2: ATR diario escalado por √(tfMins / session).
@@ -1390,7 +1428,7 @@ async function fetchSltpRealAtr(rawSym, tfMins, assetType) {
       if (atrD > 0) {
         const session = SLTP_SESSION_MIN[assetType] || 1440;
         const scaled = atrD * Math.sqrt(Math.max(1, tfMins) / session);
-        return { atr: scaled, atrPeriod: 14, interval: '1d', range: '5y', bars: daily.length, source: 'daily' };
+        return { atr: scaled, atrPeriod: 14, interval: '1d', range: '5y', bars: daily, source: 'daily' };
       }
     }
   }
@@ -3259,6 +3297,9 @@ function bsgInit() {
 
       // ── Panel de referencia SL/TP (F4.1: no parchea el .sqb) ──────────
       const sltpProfile = Vue.ref('recommended');
+      const sltpRr = Vue.ref(SLTP_RR_DEFAULT.day);   // R:R seleccionado (TP = SL × rr)
+      let sltpRrManual = false;                        // true si el usuario eligió a mano
+      Vue.watch(sltpRr, () => { sltpRrManual = true; });
       const sltpRealAtr = Vue.ref(null);   // {atr, atrPeriod, source} | null — ATR real
       const sltpRealLoading = Vue.ref(false);
 
@@ -3303,7 +3344,7 @@ function bsgInit() {
         finally { sltpRealLoading.value = false; }
       }
 
-      // Sugerencia automática de perfil según modo de estrategia + vol régimen.
+      // Sugerencia automática de perfil: tightness por estrategia + vol régimen.
       const sltpSuggestion = Vue.computed(() => {
         const regime = asset.assetInfo.value?.volRegime?.regime || null;
         return recommendSltpProfile(cal.strategyMode.value, regime);
@@ -3338,11 +3379,15 @@ function bsgInit() {
             atrPeriod: real ? real.atrPeriod : 14,
             atrSource: real ? real.source : undefined,
             strategyKey: cal.strategyMode.value,
+            rr: sltpRr.value,
             pipOverride: sltpPipOverride.value ? parseFloat(sltpPipOverride.value) : null,
+            bars: real && Array.isArray(real.bars) ? real.bars : undefined,
           }
         );
       });
       const sltpMeta = Vue.computed(() => (sltpData.value ? sltpData.value._meta : null));
+      // Botones del panel: 8 perfiles estáticos + 2 dinámicos (análisis).
+      const sltpAllProfiles = [...SLTP_PROFILES, ...SLTP_DYNAMIC_PROFILES];
       const currentSltp = Vue.computed(() => {
         const d = sltpData.value;
         return d ? d.profiles[sltpProfile.value] || null : null;
@@ -3430,6 +3475,8 @@ function bsgInit() {
         loadPipOverride();
         // Recomendación automática de perfil según estrategia + régimen de vol
         sltpProfile.value = sltpSuggestion.value;
+        // R:R default por estrategia, solo si el usuario no eligió uno a mano
+        if (!sltpRrManual) sltpRr.value = SLTP_RR_DEFAULT[cal.strategyMode.value] || 2.0;
       }
 
       // Wrappers que pasan el callback de historial
@@ -3675,7 +3722,8 @@ function bsgInit() {
         // F4.1: panel SL/TP
         sltpProfile, sltpData, sltpMeta, currentSltp, fmtPct, fmtNum,
         sltpSuggestion, sltpSuggestionMeta, sltpRealLoading,
-        SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
+        sltpAllProfiles, SLTP_PROFILES, SLTP_SQX_DEFAULTS, SLTP_PROFILE_ORDER,
+        sltpRr, SLTP_RR_OPTIONS,
         // F5: afinación + análisis SL/TP
         sltpPipOverride, exitAfterBarsSug, sl2beSug,
         sltpAnalyzeMode, sltpAnalysis, sltpAnalyzing, sltpAnalysisError,

@@ -12,6 +12,7 @@
 
 import { pipSizeFor } from './symbols.mjs';
 import { tfMult, BASE_VOL } from './ranges.mjs';
+import { computeMarketMetrics, buildDynamicProfiles, applyRrToSl } from './market.mjs';
 
 // Precio de referencia por tipo de activo, usado solo si Yahoo no reporta
 // precio (offline / cache vieja).
@@ -80,6 +81,32 @@ export const SLTP_SQX_DEFAULTS = {
   blocks: ['Stop/Limit Price Ranges.FixedPips', 'StopLoss.StopLoss', 'ProfitTarget.ProfitTarget'],
 };
 
+// ── Selector de R:R (TP = SL × rr) ──────────────────────────────────────────
+export const SLTP_RR_OPTIONS = [
+  { key: '1.5', value: 1.5, label: '1 : 1.5', desc: 'Alta tasa de acierto, TP cercano (scalping).' },
+  { key: '2.0', value: 2.0, label: '1 : 2',   desc: 'Clásico day trading.' },
+  { key: '2.5', value: 2.5, label: '1 : 2.5', desc: 'Default SQX / recommended.' },
+  { key: '3.0', value: 3.0, label: '1 : 3',   desc: 'Swing, menos hits, más payoff.' },
+  { key: '4.0', value: 4.0, label: '1 : 4',   desc: 'Agresivo, TP lejano.' },
+];
+// R:R por defecto según el modo de estrategia (si el usuario no eligió a mano).
+export const SLTP_RR_DEFAULT = { scalping: 1.5, day: 2.0, swing: 2.5, position: 3.0 };
+
+// Escala del ancho del SL según el timeframe (M15 = ancla 1.0).
+export function tfScale(tfMins) {
+  const m = Math.max(1, tfMins || 15);
+  if (m <= 1)   return 0.70;
+  if (m <= 5)   return 0.85;
+  if (m <= 15)  return 1.00;
+  if (m <= 30)  return 1.15;
+  if (m <= 60)  return 1.35;
+  if (m <= 240) return 1.55;
+  return 1.75;
+}
+// Escala del ancho del SL según el modo de estrategia.
+export const STRATEGY_SCALE = { scalping: 0.75, day: 1.00, swing: 1.25, position: 1.50 };
+export const SLTP_STRATEGY_SCALE = STRATEGY_SCALE;
+
 function sltpNiceStep(v) {
   if (v <= 1) return 0.25;
   if (v <= 5) return 0.5;
@@ -89,6 +116,7 @@ function sltpNiceStep(v) {
   if (v <= 2000) return 25;
   return 50;
 }
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function sltpRound(v, step) { return Math.max(0, Math.round(v / step) * step); }
 function sltpRoundPct(v) { return parseFloat(Math.max(0.01, Math.round(v * 100) / 100).toFixed(2)); }
 
@@ -187,30 +215,87 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
     return { fixed, pct, mult: { min: mult[0], max: mult[1], step: 0.1 } };
   };
 
-  // Periodo ATR adaptativo al timeframe: escala el rango base del perfil por
-  // tfMult con clamp al rango máximo SQX (2-50 barras). tfMult=1 (M15, ancla)
-  // conserva los periodos clásicos del perfil.
+  // R:R seleccionado (opts.rr) o el default del modo de estrategia.
+  const rr = opts.rr > 0 ? opts.rr : (SLTP_RR_DEFAULT[opts.strategyKey] || 2.0);
+
+  // Análisis de mercado de las barras del TF de trading (opts.bars): ADX, vol,
+  // squeeze, swing y MFE/MAE sobre el horizonte de salida. null → fallback.
+  const exitBarsRng = computeExitAfterBarsRange(tfMins);
+  const horizon = Math.max(4, Math.round((exitBarsRng.min + exitBarsRng.max) / 2));
+  const metrics = Array.isArray(opts.bars) && opts.bars.length >= 60
+    ? computeMarketMetrics(opts.bars, realAtr > 0 ? realAtr : atrPrice, { horizon })
+    : null;
+
+  // Escala del ancho del SL: tightness base (M15/day) × TF × estrategia × vol.
+  const ts = tfScale(tfMins);
+  const sts = STRATEGY_SCALE[opts.strategyKey] || 1.0;
+  let volS = 1.0;
+  if (metrics && metrics.hasData) {
+    if (metrics.squeeze) volS *= 1.15;
+    if (metrics.volPct != null) {
+      if (metrics.volPct > 0.75) volS *= 1.1;
+      else if (metrics.volPct < 0.25) volS *= 0.9;
+    }
+  }
+  const marketMult = ts * sts * volS;
+
+  // Periodo ATR adaptativo al timeframe (ancla M15): clamp al rango SQX
+  // (6-50 barras; floor 6 — periodos menores encogen el stop con un par de
+  // barras tranquilas).
   const tfm = tfMult(tfMins);
   const scalePeriod = ([lo, hi]) => {
-    const min = Math.min(50, Math.max(2, Math.round(lo * tfm)));
+    const min = Math.min(50, Math.max(6, Math.round(lo * tfm)));
     const max = Math.min(50, Math.max(min + 1, Math.round(hi * tfm)));
     return { min, max, step: 1 };
   };
 
+  // Ancla del SL al ruido real (MAE p30-p50) si hay historial: no meter el
+  // stop dentro del ruido (floor) ni dispararlo (cap).
+  const anchorSl = (sl) => {
+    if (!(metrics && metrics.maeP50 != null)) return sl;
+    const lo = Math.max(sl[0], metrics.maeP30 * 0.9);
+    const hi = Math.min(sl[1], metrics.maeP50 * 1.8);
+    let out = [lo, hi];
+    if (out[1] <= out[0]) out[1] = out[0] * 1.25;
+    return [clamp(parseFloat(out[0].toFixed(2)), 0.3, 4.5), clamp(parseFloat(out[1].toFixed(2)), 0.3, 4.5)];
+  };
+
   const profiles = {};
   for (const p of SLTP_PROFILES) {
-    const sl = build(p.sl.mult);
-    const tp = build(p.tp.mult);
-    const rr = ((tp.mult.min + tp.mult.max) / 2) / ((sl.mult.min + sl.mult.max) / 2);
+    const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
+    const sl = anchorSl(slRaw);
+    const adj = applyRrToSl(sl, rr, metrics, {});
+    const slProf = build(adj.sl);
+    const tpProf = build(adj.tp);
+    const effRr = ((adj.tp[0] + adj.tp[1]) / 2) / ((adj.sl[0] + adj.sl[1]) / 2);
     profiles[p.key] = {
       key: p.key, label: p.label, icon: p.icon, desc: p.desc,
-      rr: parseFloat(rr.toFixed(2)),
-      sl: { ...sl, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
-      tp: { ...tp, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
+      rr: parseFloat(effRr.toFixed(2)),
+      sl: { ...slProf, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
+      tp: { ...tpProf, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
     };
   }
 
-  // Variantes por régimen de volatilidad (perfil sugerido para low/normal/high).
+  // Perfiles dinámicos (Adaptativo/Estructura): SL del mercado + TP = SL × rr.
+  const clampPeriod = ([lo, hi]) => ({
+    min: Math.min(50, Math.max(2, Math.round(lo))),
+    max: Math.min(50, Math.max(3, Math.round(hi))),
+    step: 1,
+  });
+  for (const def of buildDynamicProfiles(metrics, tfMins, opts.strategyKey, rr)) {
+    const slProf = build(def.sl.mult);
+    const tpProf = build(def.tp.mult);
+    const effRr = ((def.tp.mult[0] + def.tp.mult[1]) / 2) / ((def.sl.mult[0] + def.sl.mult[1]) / 2);
+    profiles[def.key] = {
+      key: def.key, label: def.label, icon: def.icon, desc: def.desc,
+      rr: parseFloat(effRr.toFixed(2)),
+      sl: { ...slProf, period: clampPeriod(def.sl.period), periodBase: { min: def.sl.period[0], max: def.sl.period[1], step: 1 } },
+      tp: { ...tpProf, period: clampPeriod(def.tp.period), periodBase: { min: def.tp.period[0], max: def.tp.period[1], step: 1 } },
+    };
+  }
+
+  // Variantes por régimen de volatilidad (perfil sugerido): siempre la escalera
+  // de tightness (estrategia + régimen), nunca fuerza 'adaptive'.
   const suggestion = {};
   if (opts.strategyKey) {
     for (const regime of ['low', 'normal', 'high']) {
@@ -220,7 +305,7 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
 
   return {
     _meta: {
-      sym, assetType, tfMins, strategyMult, effMult,
+      sym, assetType, tfMins, strategyMult, effMult, rr,
       sigma: parseFloat(sigma.toFixed(6)),
       price, useRefPrice, pip, unit, session,
       pipOverride: Boolean(pipOverride),
@@ -228,6 +313,18 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
       atrPips: parseFloat(atrPips.toFixed(4)),
       atrSource: realAtr > 0 ? (opts.atrSource || 'real') : 'estimate',
       atrPeriod,
+      metrics: metrics ? {
+        bars: metrics.bars,
+        adx: metrics.adx != null ? parseFloat(metrics.adx.toFixed(1)) : null,
+        trendDir: metrics.trend ? metrics.trend.dir : null,
+        bbPct: metrics.bbPct != null ? parseFloat(metrics.bbPct.toFixed(2)) : null,
+        volPct: metrics.volPct != null ? parseFloat(metrics.volPct.toFixed(2)) : null,
+        volChange: metrics.volChange != null ? parseFloat(metrics.volChange.toFixed(2)) : null,
+        swingAtr: metrics.swingAtr != null ? parseFloat(metrics.swingAtr.toFixed(2)) : null,
+        mfeP65: metrics.mfeP65 != null ? parseFloat(metrics.mfeP65.toFixed(2)) : null,
+        mfeSamples: metrics.mfeSamples || 0,
+        squeeze: metrics.squeeze,
+      } : null,
     },
     profiles,
     suggestion,
@@ -250,10 +347,10 @@ const SLTP_STRAT_BASE = {
   position: 'conservative',
 };
 
-// recommendSltpProfile: elige el perfil sugerido según el modo de estrategia
-// y el régimen de volatilidad ('low' | 'normal' | 'high' | null).
+// recommendSltpProfile: elige el perfil de tightness sugerido según el modo de
+// estrategia y el régimen de volatilidad ('low' | 'normal' | 'high' | null).
 // Vol alta → un escalón más amplio; vol baja → un escalón más ajustado.
-export function recommendSltpProfile(strategyKey, regime) {
+export function recommendSltpProfile(strategyKey, regime, opts = {}) {
   const base = SLTP_STRAT_BASE[strategyKey] || 'recommended';
   let idx = SLTP_PROFILE_ORDER.indexOf(base);
   if (regime === 'high') idx = Math.min(SLTP_PROFILE_ORDER.length - 1, idx + 1);

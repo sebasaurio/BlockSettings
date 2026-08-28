@@ -16,6 +16,8 @@ import {
   sltpIntervalFor,
   recommendSltpProfile,
   SLTP_PROFILE_ORDER,
+  SLTP_RR_OPTIONS,
+  SLTP_RR_DEFAULT,
 } from './lib_bsg.mjs';
 
 let n = 0;
@@ -69,10 +71,10 @@ t('pipSizeFor: JPY=0.01, EURUSD=0.0001, crypto/index/stock=1, commodity=0.01', (
 });
 
 // ── Estructura de salida ───────────────────────────────────────────────────
-t('computeSltpRanges devuelve _meta + 8 perfiles con sl/tp completos', () => {
+t('computeSltpRanges devuelve _meta + 10 perfiles (8 estáticos + adaptive/structure)', () => {
   const out = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1 });
   assert.ok(out._meta, 'meta ausente');
-  assert.equal(Object.keys(out.profiles).length, 8);
+  assert.equal(Object.keys(out.profiles).length, 10);
   for (const p of SLTP_PROFILES) {
     const prof = out.profiles[p.key];
     assert.ok(prof, `perfil ${p.key} ausente`);
@@ -276,6 +278,64 @@ t('F5: atrSource refleja intraday/daily explícitos', () => {
   const daily = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, atr: 0.003, atrSource: 'daily' });
   assert.equal(intra._meta.atrSource, 'intraday');
   assert.equal(daily._meta.atrSource, 'daily');
+});
+
+// ── F6: perfiles dinámicos (market.mjs) ────────────────────────────────────
+t('F6: computeSltpRanges inyecta adaptive/structure con shape completo y conserva los 8 estáticos', () => {
+  const out = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day' });
+  assert.equal(Object.keys(out.profiles).length, 10);
+  for (const key of ['adaptive', 'structure']) {
+    const p = out.profiles[key];
+    assert.ok(p && p.label && p.icon && p.desc, `perfil dinámico ${key} presente`);
+    assert.ok(p.sl.fixed.min < p.sl.fixed.max && p.tp.fixed.min < p.tp.fixed.max, `fixed de ${key}`);
+    assert.ok(p.sl.mult.min < p.sl.mult.max && p.sl.period.min < p.sl.period.max, `mult/period de ${key}`);
+    assert.ok(p.sl.periodBase && p.tp.periodBase, `periodBase de ${key}`);
+  }
+});
+
+t('F6: sin barras el análisis de mercado es null y el sugerido no cambia', () => {
+  const out = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day' });
+  assert.equal(out._meta.metrics, null);
+  assert.deepEqual(out.suggestion, { low: 'medium', normal: 'recommended', high: 'high' });
+});
+
+// ── F7: selector de R:R (TP = SL × rr) ─────────────────────────────────────
+t('F7: opts.rr recalcula el TP de los perfiles como SL × rr', () => {
+  const base = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day' });
+  const r2_5 = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day', rr: 2.5 });
+  for (const key of ['tight', 'recommended', 'high', 'adaptive', 'structure']) {
+    const b = base.profiles[key], a = r2_5.profiles[key];
+    assert.ok(a.tp.mult.min > b.tp.mult.min, `${key}: TP min sube con R:R`);
+    // R:R efectivo ≈ el seleccionado (o menor si el cap MFE lo limita, sin MFE aquí → exacto)
+    const rrEff = ((a.tp.mult.min + a.tp.mult.max) / 2) / ((a.sl.mult.min + a.sl.mult.max) / 2);
+    assert.ok(Math.abs(rrEff - 2.5) < 0.15, `${key}: rr efectivo ${rrEff}`);
+  }
+});
+
+t('F7: _meta.rr refleja el R:R seleccionado y el default por estrategia', () => {
+  const day = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day' });
+  assert.equal(day._meta.rr, 2.0);
+  const scalping = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'scalping' });
+  assert.equal(scalping._meta.rr, 1.5);
+  const manual = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day', rr: 4 });
+  assert.equal(manual._meta.rr, 4);
+});
+
+t('F7: tightness × TF × estrategia escala el SL (M1 scalping ≪ D1 position)', () => {
+  const m1 = r(1, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'scalping' });
+  const d1 = r(1440, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'position' });
+  const recM1 = m1.profiles.recommended, recD1 = d1.profiles.recommended;
+  assert.ok(recM1.sl.mult.min < recD1.sl.mult.min,
+    `SL M1 scalping ${recM1.sl.mult.min} < SL D1 position ${recD1.sl.mult.min}`);
+  // mismo TF/estrategia → recommended mantiene la ancla SQX (1.5-2.5 × vol default)
+  const m15 = r(15, 'forex_major', 0.006, 1.0, { sym: 'EURUSD', lastPrice: 1.1, strategyKey: 'day' });
+  assert.ok(Math.abs(m15.profiles.recommended.sl.mult.min - 1.5) < 0.01, 'ancla M15/day');
+});
+
+t('F7: SLTP_RR_OPTIONS / SLTP_RR_DEFAULT expuestos', () => {
+  assert.equal(SLTP_RR_OPTIONS.length, 5);
+  assert.deepEqual(SLTP_RR_OPTIONS.map(o => o.value), [1.5, 2.0, 2.5, 3.0, 4.0]);
+  assert.deepEqual(SLTP_RR_DEFAULT, { scalping: 1.5, day: 2.0, swing: 2.5, position: 3.0 });
 });
 
 console.log(`\n${n} assertions passed.`);

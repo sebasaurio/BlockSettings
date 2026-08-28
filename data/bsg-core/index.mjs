@@ -32,6 +32,21 @@ export {
 export { computeVolRegime } from './vol-regime.mjs';
 
 export {
+  computeAdx,
+  computeBbWidthPct,
+  computeSwingRange,
+  computeVolPct,
+  computeExcursions,
+  computeMarketMetrics,
+  SLTP_DYNAMIC_PROFILES,
+  buildAdaptiveProfile,
+  buildStructureProfile,
+  buildDynamicProfiles,
+  mfeStretch,
+  applyRrToSl,
+} from './market.mjs';
+
+export {
   BASE_VOL,
   BASE_VMUL,
   tfMult,
@@ -49,6 +64,10 @@ export {
   sltpPipSize,
   SLTP_PROFILES,
   SLTP_SQX_DEFAULTS,
+  SLTP_RR_OPTIONS,
+  SLTP_RR_DEFAULT,
+  tfScale,
+  SLTP_STRATEGY_SCALE,
   computeWilderAtr,
   resampleBars,
   sltpIntervalFor,

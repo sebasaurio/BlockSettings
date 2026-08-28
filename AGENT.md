@@ -323,6 +323,8 @@ BlockSettings/
     ├── test_sltp_ranges.mjs      #   Rangos SL/TP: múltiples instrumentos y TFs (12KB)
     ├── test_sltp_pip_sizes.mjs   #   F5: convenciones pip/tick por símbolo + override
     ├── test_sltp_analyze.mjs     #   F5: análisis de block settings SQX (template real + synthetic)
+    ├── test_market.mjs           #   F6: análisis de mercado (ADX, BB%, swing, vol%, volΔ, MFE/MAE)
+    │                             #   + perfiles dinámicos adaptive/structure inyectados
     │
     │   ── Tests de Integración ──
     ├── test_core_parity.mjs      #   ⚠️ CRÍTICO: ~2100 assertions de paridad

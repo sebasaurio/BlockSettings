@@ -38,11 +38,15 @@ var BSG_CORE = (() => {
     PIP_SIZES: () => PIP_SIZES,
     REF_PRICE: () => REF_PRICE,
     SENTINEL_VALS: () => SENTINEL_VALS,
+    SLTP_DYNAMIC_PROFILES: () => SLTP_DYNAMIC_PROFILES,
     SLTP_PROFILES: () => SLTP_PROFILES,
     SLTP_PROFILE_ORDER: () => SLTP_PROFILE_ORDER,
+    SLTP_RR_DEFAULT: () => SLTP_RR_DEFAULT,
+    SLTP_RR_OPTIONS: () => SLTP_RR_OPTIONS,
     SLTP_SENTINELS: () => SLTP_SENTINELS,
     SLTP_SESSION_MIN: () => SLTP_SESSION_MIN,
     SLTP_SQX_DEFAULTS: () => SLTP_SQX_DEFAULTS,
+    SLTP_STRATEGY_SCALE: () => SLTP_STRATEGY_SCALE,
     STRATEGY_MODES: () => STRATEGY_MODES,
     SYMBOL_LIST: () => SYMBOL_LIST,
     TF_OPTIONS: () => TF_OPTIONS,
@@ -52,14 +56,24 @@ var BSG_CORE = (() => {
     applyDynamicSteps: () => applyDynamicSteps,
     applyPatchesToXml: () => applyPatchesToXml,
     applyPatchesToXmlRegex: () => applyPatchesToXmlRegex,
+    applyRrToSl: () => applyRrToSl,
     blockDirection: () => blockDirection,
+    buildAdaptiveProfile: () => buildAdaptiveProfile,
+    buildDynamicProfiles: () => buildDynamicProfiles,
     buildPatchList: () => buildPatchList,
     buildSqb: () => buildSqb,
+    buildStructureProfile: () => buildStructureProfile,
     buildZip: () => buildZip,
     classifySym: () => classifySym,
+    computeAdx: () => computeAdx,
+    computeBbWidthPct: () => computeBbWidthPct,
+    computeExcursions: () => computeExcursions,
     computeExitAfterBarsRange: () => computeExitAfterBarsRange,
+    computeMarketMetrics: () => computeMarketMetrics,
     computeRanges: () => computeRanges,
     computeSltpRanges: () => computeSltpRanges,
+    computeSwingRange: () => computeSwingRange,
+    computeVolPct: () => computeVolPct,
     computeVolRegime: () => computeVolRegime,
     computeWilderAtr: () => computeWilderAtr,
     cssAttrEscape: () => cssAttrEscape,
@@ -67,6 +81,7 @@ var BSG_CORE = (() => {
     extractZipEntry: () => extractZipEntry,
     filterPatchesByDirection: () => filterPatchesByDirection,
     fmtDefVal: () => fmtDefVal,
+    mfeStretch: () => mfeStretch,
     niceStep: () => niceStep,
     normalizeRanges: () => normalizeRanges,
     parseCalibrateInput: () => parseCalibrateInput,
@@ -81,6 +96,7 @@ var BSG_CORE = (() => {
     sltpPipSize: () => sltpPipSize,
     suggestSl2bePips: () => suggestSl2bePips,
     tfMult: () => tfMult,
+    tfScale: () => tfScale,
     toYahooSym: () => toYahooSym,
     validateCalibrateInput: () => validateCalibrateInput,
     validatePatchedDoc: () => validatePatchedDoc,
@@ -1230,6 +1246,296 @@ var BSG_CORE = (() => {
     return { regime, current, p25, p50, p75 };
   }
 
+  // data/bsg-core/market.mjs
+  var clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  var r2 = (v) => parseFloat(v.toFixed(2));
+  function pctRank(sample, v) {
+    if (!Array.isArray(sample) || sample.length < 5) return null;
+    let less = 0, equal = 0;
+    for (const x of sample) {
+      if (x < v) less++;
+      else if (x === v) equal++;
+    }
+    return (less + 0.5 * equal) / sample.length;
+  }
+  function atrSeries(bars, period = 14) {
+    if (!bars || bars.length < period + 1) return [];
+    let prevClose = bars[0].c;
+    const trs = [];
+    for (let i = 1; i < bars.length; i++) {
+      const b = bars[i];
+      trs.push(Math.max(b.h - b.l, Math.abs(b.h - prevClose), Math.abs(b.l - prevClose)));
+      prevClose = b.c;
+    }
+    const out = [];
+    let atr = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+    out.push(atr);
+    for (let i = period; i < trs.length; i++) {
+      atr = (atr * (period - 1) + trs[i]) / period;
+      out.push(atr);
+    }
+    return out;
+  }
+  function computeAdx(bars, period = 14) {
+    if (!bars || bars.length < period * 2 + 2) return null;
+    const trs = [], plus = [], minus = [];
+    for (let i = 1; i < bars.length; i++) {
+      const b = bars[i], pb = bars[i - 1];
+      const up = b.h - pb.h, dn = pb.l - b.l;
+      plus.push(up > dn && up > 0 ? up : 0);
+      minus.push(dn > up && dn > 0 ? dn : 0);
+      trs.push(Math.max(b.h - b.l, Math.abs(b.h - pb.c), Math.abs(b.l - pb.c)));
+    }
+    const wilder = (arr) => {
+      let sm = arr.slice(0, period).reduce((a, b) => a + b, 0) / period;
+      const out = [sm];
+      for (let i = period; i < arr.length; i++) {
+        sm = (sm * (period - 1) + arr[i]) / period;
+        out.push(sm);
+      }
+      return out;
+    };
+    const trS = wilder(trs), pS = wilder(plus), mS = wilder(minus);
+    const dx = [];
+    for (let i = 0; i < trS.length; i++) {
+      const tr = trS[i];
+      if (tr <= 0) {
+        dx.push(0);
+        continue;
+      }
+      const pdi = 100 * pS[i] / tr, mdi = 100 * mS[i] / tr;
+      const sum = pdi + mdi;
+      dx.push(sum > 0 ? 100 * Math.abs(pdi - mdi) / sum : 0);
+    }
+    if (dx.length < period) return null;
+    let adx = dx.slice(0, period).reduce((a, b) => a + b, 0) / period;
+    for (let i = period; i < dx.length; i++) adx = (adx * (period - 1) + dx[i]) / period;
+    const trLast = trS[trS.length - 1];
+    const diPlus = trLast > 0 ? 100 * pS[pS.length - 1] / trLast : 0;
+    const diMinus = trLast > 0 ? 100 * mS[mS.length - 1] / trLast : 0;
+    return { adx, diPlus, diMinus };
+  }
+  function computeBbWidthPct(bars, period = 20, dev = 2) {
+    if (!bars || bars.length < period + 20) return null;
+    const widths = [];
+    for (let i = period - 1; i < bars.length; i++) {
+      let sum = 0;
+      for (let j = i - period + 1; j <= i; j++) sum += bars[j].c;
+      const mean = sum / period;
+      if (mean <= 0) continue;
+      let sq = 0;
+      for (let j = i - period + 1; j <= i; j++) sq += (bars[j].c - mean) ** 2;
+      widths.push(2 * dev * Math.sqrt(sq / period) / mean);
+    }
+    if (widths.length < 20) return null;
+    const cur = widths[widths.length - 1];
+    return { width: cur, pct: pctRank(widths.slice(0, -1), cur) };
+  }
+  function computeSwingRange(bars, atr, lookback = 20) {
+    if (!bars || bars.length < lookback + 5 || !(atr > 0)) return null;
+    const win = bars.slice(bars.length - lookback);
+    const hi = Math.max(...win.map((b) => b.h));
+    const lo = Math.min(...win.map((b) => b.l));
+    const rangeAtr = (hi - lo) / atr;
+    if (!Number.isFinite(rangeAtr) || rangeAtr <= 0) return null;
+    return { high: hi, low: lo, rangeAtr };
+  }
+  function computeExcursions(bars, horizon = 12) {
+    if (!Array.isArray(bars) || bars.length < 114 + horizon) return null;
+    const atrs = atrSeries(bars, 14);
+    const mfe = [], mae = [];
+    for (let i = 14; i + horizon < bars.length; i++) {
+      const a = atrs[i - 14];
+      if (!(a > 0)) continue;
+      let hi = -Infinity, lo = Infinity;
+      for (let j = i + 1; j <= i + horizon; j++) {
+        if (bars[j].h > hi) hi = bars[j].h;
+        if (bars[j].l < lo) lo = bars[j].l;
+      }
+      mfe.push((hi - bars[i].c) / a);
+      mae.push((bars[i].c - lo) / a);
+    }
+    if (mfe.length < 100) return null;
+    const qs = (arr, ps) => {
+      const s = [...arr].sort((a, b) => a - b);
+      return ps.map((p) => s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))]);
+    };
+    const [mfeP45, mfeP65] = qs(mfe, [0.45, 0.65]);
+    const [maeP30, maeP50] = qs(mae, [0.3, 0.5]);
+    return { samples: mfe.length, mfeP45, mfeP65, maeP30, maeP50 };
+  }
+  function volChange(series) {
+    if (!series || series.length < 21) return null;
+    const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+    const prev = mean(series.slice(-20, -10));
+    return prev > 0 ? mean(series.slice(-10)) / prev : null;
+  }
+  function computeVolPct(bars, period = 14) {
+    const series = atrSeries(bars, period);
+    if (series.length < 30) return null;
+    const cur = series[series.length - 1];
+    return { atr: cur, pct: pctRank(series.slice(0, -1), cur), change: volChange(series) };
+  }
+  function computeMarketMetrics(bars, atr = 0, opts = {}) {
+    if (!Array.isArray(bars) || bars.length < 60) return null;
+    const vol = computeVolPct(bars, 14);
+    const effAtr = atr > 0 ? atr : vol ? vol.atr : 0;
+    const adx = computeAdx(bars, 14);
+    const bb = computeBbWidthPct(bars, 20, 2);
+    const swing = computeSwingRange(bars, effAtr, 20);
+    const exc = computeExcursions(bars, opts.horizon || 12);
+    const trend = adx ? { strength: adx.adx, dir: adx.diPlus >= adx.diMinus ? "up" : "down", diPlus: adx.diPlus, diMinus: adx.diMinus } : null;
+    return {
+      bars: bars.length,
+      adx: adx ? adx.adx : null,
+      trend,
+      bbPct: bb ? bb.pct : null,
+      volPct: vol ? vol.pct : null,
+      volChange: vol ? vol.change : null,
+      swingAtr: swing ? swing.rangeAtr : null,
+      mfeP45: exc ? exc.mfeP45 : null,
+      mfeP65: exc ? exc.mfeP65 : null,
+      maeP30: exc ? exc.maeP30 : null,
+      maeP50: exc ? exc.maeP50 : null,
+      mfeSamples: exc ? exc.samples : 0,
+      squeeze: bb ? bb.pct < 0.25 : false,
+      hasData: Boolean(adx || bb || vol)
+    };
+  }
+  var SLTP_DYNAMIC_PROFILES = [
+    { key: "adaptive", label: "Adaptativo (An\xE1lisis)", icon: "\u{1F9E0}", desc: "SL del mercado real (ADX/squeeze/vol) y TP = SL \xD7 R:R seleccionado (\xB115%), con tope MFE." },
+    { key: "structure", label: "Estructura (MFE/MAE)", icon: "\u{1F4D0}", desc: "SL emp\xEDrico (MAE p30-p50) y TP = SL \xD7 R:R seleccionado, tope MFE. Fallback: swing ~1.4\xD7ATR." }
+  ];
+  function mfeStretch(rr) {
+    if (rr <= 1.5) return 1;
+    if (rr <= 2) return 1.15;
+    if (rr <= 2.5) return 1.3;
+    if (rr <= 3) return 1.5;
+    return 1.8;
+  }
+  function applyRrToSl(sl, rr, metrics, opts = {}) {
+    const r = Number(rr) > 0 ? Number(rr) : 2;
+    const loF = opts.band ? 0.85 : 1;
+    const hiF = opts.band ? 1.15 : 1;
+    let slLo = sl[0], slHi = sl[1];
+    let tpLo = slLo * r * loF, tpHi = slHi * r * hiF;
+    if (metrics && metrics.mfeP65 != null) {
+      const cap = metrics.mfeP65 * mfeStretch(r);
+      if (tpHi > cap) {
+        tpHi = cap;
+        slHi = Math.min(slHi, tpHi / (r * hiF));
+        slLo = Math.min(slLo, slHi);
+        tpLo = slLo * r * loF;
+        if (tpHi < tpLo) tpLo = tpHi / 1.25;
+      }
+    }
+    slLo = clamp(r2(slLo), 0.3, 4.5);
+    slHi = clamp(r2(slHi), slLo + 0.05, 4.5);
+    if (slHi <= slLo) slHi = r2(Math.min(4.5, slLo * 1.25));
+    tpLo = clamp(r2(tpLo), 0.5, 12);
+    tpHi = clamp(r2(tpHi), tpLo + 0.05, 12);
+    if (tpHi <= tpLo) tpHi = r2(Math.min(12, tpLo * 1.25));
+    return { sl: [slLo, slHi], tp: [tpLo, tpHi] };
+  }
+  function tfBucket(tfMins) {
+    const m = Math.max(1, tfMins || 15);
+    if (m <= 5) return { sl: [0.6, 1], tp: [1.2, 2.4], period: [8, 14] };
+    if (m <= 30) return { sl: [1, 1.8], tp: [2, 4], period: [12, 21] };
+    if (m <= 240) return { sl: [1.4, 2.4], tp: [2.8, 5.5], period: [14, 26] };
+    return { sl: [1.8, 3], tp: [3.5, 7], period: [16, 32] };
+  }
+  function volAdjustedPeriod(base, metrics, adx) {
+    let [lo, hi] = base;
+    if (metrics && metrics.hasData) {
+      if (metrics.volPct != null) {
+        if (metrics.volPct > 0.75) {
+          lo *= 0.85;
+          hi *= 0.8;
+        } else if (metrics.volPct < 0.25) {
+          lo *= 1.15;
+          hi *= 1.2;
+        }
+      }
+      if (metrics.volChange != null) {
+        if (metrics.volChange > 1.3) {
+          lo *= 0.85;
+          hi *= 0.85;
+        } else if (metrics.volChange < 0.75) {
+          lo *= 1.1;
+          hi *= 1.1;
+        }
+      }
+    }
+    lo = clamp(Math.round(lo), 6, 50);
+    hi = clamp(Math.round(hi), lo + 1, 50);
+    return [lo, hi];
+  }
+  function buildAdaptiveProfile(metrics, tfMins, strategyKey, rr = 2) {
+    const base = tfBucket(tfMins);
+    const sl = [...base.sl];
+    const adx = metrics && metrics.hasData ? metrics.adx : null;
+    if (metrics && metrics.hasData) {
+      if (metrics.squeeze) {
+        sl[0] *= 1.15;
+        sl[1] *= 1.15;
+      }
+      if (metrics.volPct != null) {
+        if (metrics.volPct > 0.75) {
+          sl[0] *= 1.1;
+          sl[1] *= 1.1;
+        } else if (metrics.volPct < 0.25) {
+          sl[0] *= 0.9;
+          sl[1] *= 0.9;
+        }
+      }
+    }
+    const period = volAdjustedPeriod(base.period, metrics, adx);
+    const adj = applyRrToSl(sl, rr, metrics, { band: true });
+    const out = {
+      key: "adaptive",
+      sl: { mult: [clamp(r2(adj.sl[0]), 0.3, 4), clamp(r2(adj.sl[1]), 0.35, 4.5)], period: [period[0], period[1]] },
+      tp: { mult: adj.tp, period: [period[0], period[1]] }
+    };
+    if (out.sl.mult[1] <= out.sl.mult[0]) out.sl.mult[1] = r2(out.sl.mult[0] * 1.25);
+    if (out.tp.mult[1] <= out.tp.mult[0]) out.tp.mult[1] = r2(out.tp.mult[0] * 1.25);
+    return out;
+  }
+  function buildStructureProfile(metrics, rr = 2) {
+    const adx = metrics && metrics.adx != null ? metrics.adx : null;
+    const period = volAdjustedPeriod([12, 24], metrics, adx);
+    let sl;
+    if (metrics && metrics.maeP50 != null) {
+      sl = [
+        clamp(r2(metrics.maeP30 * 1.05), 0.4, 4),
+        clamp(r2(metrics.maeP50 * 1.05), 0.55, 4.5)
+      ];
+      if (sl[1] <= sl[0]) sl[1] = r2(sl[0] * 1.25);
+    } else {
+      const swingAtr = metrics && metrics.swingAtr > 0 ? metrics.swingAtr : 1.4;
+      sl = [
+        clamp(r2(swingAtr * 1.05), 0.4, 4),
+        clamp(r2(swingAtr * 1.35), 0.55, 4.5)
+      ];
+      if (sl[1] <= sl[0]) sl[1] = r2(sl[0] * 1.25);
+    }
+    const adj = applyRrToSl(sl, rr, metrics, {});
+    return {
+      key: "structure",
+      sl: { mult: adj.sl, period: [period[0], period[1]] },
+      tp: { mult: adj.tp, period: [period[0], period[1]] }
+    };
+  }
+  function buildDynamicProfiles(metrics, tfMins, strategyKey, rr = 2) {
+    const defs = [
+      buildAdaptiveProfile(metrics, tfMins, strategyKey, rr),
+      buildStructureProfile(metrics, rr)
+    ];
+    return defs.map((d) => {
+      const meta = SLTP_DYNAMIC_PROFILES.find((p) => p.key === d.key) || {};
+      return { ...meta, ...d };
+    });
+  }
+
   // data/bsg-core/ranges.mjs
   var BASE_VOL = { forex_major: 6e-3, forex_minor: 9e-3, index: 0.012, crypto: 0.04, commodity: 0.011, stock: 0.015 };
   var BASE_VMUL = { forex_major: 1, forex_minor: 1.2, index: 1.5, crypto: 2.2, commodity: 1.3, stock: 1.2 };
@@ -1320,9 +1626,9 @@ var BSG_CORE = (() => {
   }
   function applyConstrainers(r) {
     const out = cloneRanges(r);
-    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const clamp3 = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     if (out.stoch?.dPeriod && out.stoch?.kPeriod) {
-      out.stoch.dPeriod.max = clamp(out.stoch.dPeriod.max, 1, out.stoch.kPeriod.max);
+      out.stoch.dPeriod.max = clamp3(out.stoch.dPeriod.max, 1, out.stoch.kPeriod.max);
       if (out.stoch.dPeriod.min > out.stoch.dPeriod.max) out.stoch.dPeriod.min = 1;
     }
     if (out.macd?.slow && out.macd?.fast) {
@@ -1341,8 +1647,8 @@ var BSG_CORE = (() => {
       if (out.kama.long.min <= out.kama.short.max) out.kama.long.min = out.kama.short.max + out.kama.short.step;
     }
     if (out.bb?.deviation) {
-      out.bb.deviation.min = clamp(out.bb.deviation.min, 0.5, 4);
-      out.bb.deviation.max = clamp(out.bb.deviation.max, 0.5, 4);
+      out.bb.deviation.min = clamp3(out.bb.deviation.min, 0.5, 4);
+      out.bb.deviation.max = clamp3(out.bb.deviation.max, 0.5, 4);
       if (out.bb.deviation.min >= out.bb.deviation.max) out.bb.deviation.min = 0.5;
     }
     if (out.psar?.step && out.psar?.maximum) {
@@ -1446,6 +1752,26 @@ var BSG_CORE = (() => {
     atrPeriod: { min: 14, max: 50, step: 5 },
     blocks: ["Stop/Limit Price Ranges.FixedPips", "StopLoss.StopLoss", "ProfitTarget.ProfitTarget"]
   };
+  var SLTP_RR_OPTIONS = [
+    { key: "1.5", value: 1.5, label: "1 : 1.5", desc: "Alta tasa de acierto, TP cercano (scalping)." },
+    { key: "2.0", value: 2, label: "1 : 2", desc: "Cl\xE1sico day trading." },
+    { key: "2.5", value: 2.5, label: "1 : 2.5", desc: "Default SQX / recommended." },
+    { key: "3.0", value: 3, label: "1 : 3", desc: "Swing, menos hits, m\xE1s payoff." },
+    { key: "4.0", value: 4, label: "1 : 4", desc: "Agresivo, TP lejano." }
+  ];
+  var SLTP_RR_DEFAULT = { scalping: 1.5, day: 2, swing: 2.5, position: 3 };
+  function tfScale(tfMins) {
+    const m = Math.max(1, tfMins || 15);
+    if (m <= 1) return 0.7;
+    if (m <= 5) return 0.85;
+    if (m <= 15) return 1;
+    if (m <= 30) return 1.15;
+    if (m <= 60) return 1.35;
+    if (m <= 240) return 1.55;
+    return 1.75;
+  }
+  var STRATEGY_SCALE = { scalping: 0.75, day: 1, swing: 1.25, position: 1.5 };
+  var SLTP_STRATEGY_SCALE = STRATEGY_SCALE;
   function sltpNiceStep(v) {
     if (v <= 1) return 0.25;
     if (v <= 5) return 0.5;
@@ -1455,6 +1781,7 @@ var BSG_CORE = (() => {
     if (v <= 2e3) return 25;
     return 50;
   }
+  var clamp2 = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   function sltpRound(v, step) {
     return Math.max(0, Math.round(v / step) * step);
   }
@@ -1533,25 +1860,70 @@ var BSG_CORE = (() => {
       if (pct.max <= pct.min) pct.max = sltpRoundPct(pct.min + 0.01);
       return { fixed, pct, mult: { min: mult[0], max: mult[1], step: 0.1 } };
     };
+    const rr = opts.rr > 0 ? opts.rr : SLTP_RR_DEFAULT[opts.strategyKey] || 2;
+    const exitBarsRng = computeExitAfterBarsRange(tfMins);
+    const horizon = Math.max(4, Math.round((exitBarsRng.min + exitBarsRng.max) / 2));
+    const metrics = Array.isArray(opts.bars) && opts.bars.length >= 60 ? computeMarketMetrics(opts.bars, realAtr > 0 ? realAtr : atrPrice, { horizon }) : null;
+    const ts = tfScale(tfMins);
+    const sts = STRATEGY_SCALE[opts.strategyKey] || 1;
+    let volS = 1;
+    if (metrics && metrics.hasData) {
+      if (metrics.squeeze) volS *= 1.15;
+      if (metrics.volPct != null) {
+        if (metrics.volPct > 0.75) volS *= 1.1;
+        else if (metrics.volPct < 0.25) volS *= 0.9;
+      }
+    }
+    const marketMult = ts * sts * volS;
     const tfm = tfMult(tfMins);
     const scalePeriod = ([lo, hi]) => {
-      const min = Math.min(50, Math.max(2, Math.round(lo * tfm)));
+      const min = Math.min(50, Math.max(6, Math.round(lo * tfm)));
       const max = Math.min(50, Math.max(min + 1, Math.round(hi * tfm)));
       return { min, max, step: 1 };
     };
+    const anchorSl = (sl) => {
+      if (!(metrics && metrics.maeP50 != null)) return sl;
+      const lo = Math.max(sl[0], metrics.maeP30 * 0.9);
+      const hi = Math.min(sl[1], metrics.maeP50 * 1.8);
+      let out = [lo, hi];
+      if (out[1] <= out[0]) out[1] = out[0] * 1.25;
+      return [clamp2(parseFloat(out[0].toFixed(2)), 0.3, 4.5), clamp2(parseFloat(out[1].toFixed(2)), 0.3, 4.5)];
+    };
     const profiles = {};
     for (const p of SLTP_PROFILES) {
-      const sl = build(p.sl.mult);
-      const tp = build(p.tp.mult);
-      const rr = (tp.mult.min + tp.mult.max) / 2 / ((sl.mult.min + sl.mult.max) / 2);
+      const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
+      const sl = anchorSl(slRaw);
+      const adj = applyRrToSl(sl, rr, metrics, {});
+      const slProf = build(adj.sl);
+      const tpProf = build(adj.tp);
+      const effRr = (adj.tp[0] + adj.tp[1]) / 2 / ((adj.sl[0] + adj.sl[1]) / 2);
       profiles[p.key] = {
         key: p.key,
         label: p.label,
         icon: p.icon,
         desc: p.desc,
-        rr: parseFloat(rr.toFixed(2)),
-        sl: { ...sl, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
-        tp: { ...tp, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } }
+        rr: parseFloat(effRr.toFixed(2)),
+        sl: { ...slProf, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
+        tp: { ...tpProf, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } }
+      };
+    }
+    const clampPeriod = ([lo, hi]) => ({
+      min: Math.min(50, Math.max(2, Math.round(lo))),
+      max: Math.min(50, Math.max(3, Math.round(hi))),
+      step: 1
+    });
+    for (const def of buildDynamicProfiles(metrics, tfMins, opts.strategyKey, rr)) {
+      const slProf = build(def.sl.mult);
+      const tpProf = build(def.tp.mult);
+      const effRr = (def.tp.mult[0] + def.tp.mult[1]) / 2 / ((def.sl.mult[0] + def.sl.mult[1]) / 2);
+      profiles[def.key] = {
+        key: def.key,
+        label: def.label,
+        icon: def.icon,
+        desc: def.desc,
+        rr: parseFloat(effRr.toFixed(2)),
+        sl: { ...slProf, period: clampPeriod(def.sl.period), periodBase: { min: def.sl.period[0], max: def.sl.period[1], step: 1 } },
+        tp: { ...tpProf, period: clampPeriod(def.tp.period), periodBase: { min: def.tp.period[0], max: def.tp.period[1], step: 1 } }
       };
     }
     const suggestion = {};
@@ -1567,6 +1939,7 @@ var BSG_CORE = (() => {
         tfMins,
         strategyMult,
         effMult,
+        rr,
         sigma: parseFloat(sigma.toFixed(6)),
         price,
         useRefPrice,
@@ -1577,7 +1950,19 @@ var BSG_CORE = (() => {
         atrPct: parseFloat(atrPct.toFixed(6)),
         atrPips: parseFloat(atrPips.toFixed(4)),
         atrSource: realAtr > 0 ? opts.atrSource || "real" : "estimate",
-        atrPeriod
+        atrPeriod,
+        metrics: metrics ? {
+          bars: metrics.bars,
+          adx: metrics.adx != null ? parseFloat(metrics.adx.toFixed(1)) : null,
+          trendDir: metrics.trend ? metrics.trend.dir : null,
+          bbPct: metrics.bbPct != null ? parseFloat(metrics.bbPct.toFixed(2)) : null,
+          volPct: metrics.volPct != null ? parseFloat(metrics.volPct.toFixed(2)) : null,
+          volChange: metrics.volChange != null ? parseFloat(metrics.volChange.toFixed(2)) : null,
+          swingAtr: metrics.swingAtr != null ? parseFloat(metrics.swingAtr.toFixed(2)) : null,
+          mfeP65: metrics.mfeP65 != null ? parseFloat(metrics.mfeP65.toFixed(2)) : null,
+          mfeSamples: metrics.mfeSamples || 0,
+          squeeze: metrics.squeeze
+        } : null
       },
       profiles,
       suggestion
@@ -1599,7 +1984,7 @@ var BSG_CORE = (() => {
     swing: "high",
     position: "conservative"
   };
-  function recommendSltpProfile(strategyKey, regime) {
+  function recommendSltpProfile(strategyKey, regime, opts = {}) {
     const base = SLTP_STRAT_BASE[strategyKey] || "recommended";
     let idx = SLTP_PROFILE_ORDER.indexOf(base);
     if (regime === "high") idx = Math.min(SLTP_PROFILE_ORDER.length - 1, idx + 1);
