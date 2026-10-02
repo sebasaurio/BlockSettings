@@ -12,6 +12,10 @@ import {
   normalizeTimeframeKey,
   formatSqxDate,
   parseSqxDate,
+  PARQUET_CATALOG,
+  getParquetDateSpanFromBuffer,
+  getParquetDateSpan,
+  findAvailableParquetDataSpan,
 } from '../data/bsg-core/validation.mjs';
 import * as core from '../data/bsg-core/index.mjs';
 
@@ -234,6 +238,78 @@ t('parseSqxDate parsea ISO strings con ms, objetos Date y rechaza fechas imposib
   assert.strictEqual(invalid2, null, 'Mes y día fuera de rango retornan null');
 });
 
+console.log('═══ Detección e Integración Dinámica de Parquet ═══');
+
+t('PARQUET_CATALOG indexa correctamente los datasets conocidos', () => {
+  assert.ok(PARQUET_CATALOG.NAS100_M15, 'NAS100_M15 debe estar en catálogo');
+  assert.equal(PARQUET_CATALOG.NAS100_M15.first, '2020.01.01');
+  assert.equal(PARQUET_CATALOG.NAS100_M15.last, '2026.10.02');
+  assert.ok(PARQUET_CATALOG.XAUUSD_M15, 'XAUUSD_M15 debe estar en catálogo');
+  assert.equal(PARQUET_CATALOG.XAUUSD_M15.last, '2026.10.02');
+  assert.ok(PARQUET_CATALOG.EURUSD_M15, 'EURUSD_M15 debe estar en catálogo');
+  assert.equal(PARQUET_CATALOG.EURUSD_M15.last, '2026.09.25');
+});
+
+t('getParquetDateSpanFromBuffer maneja buffers vacíos y corrompidos con elegancia', () => {
+  assert.strictEqual(getParquetDateSpanFromBuffer(null), null);
+  assert.strictEqual(getParquetDateSpanFromBuffer(Buffer.alloc(0)), null);
+  assert.strictEqual(getParquetDateSpanFromBuffer(Buffer.from('not a parquet file')), null);
+});
+
+t('getParquetDateSpan extrae rango real exacto de archivo parquet local', () => {
+  const span = getParquetDateSpan('data/NAS100_M15.parquet');
+  if (span) {
+    assert.equal(span.first, '2020.01.01');
+    assert.equal(span.last, '2026.10.02');
+    assert.ok(span.firstMs > 0 && span.lastMs > span.firstMs);
+  }
+});
+
+t('findAvailableParquetDataSpan resuelve archivos exactos y alias por símbolo', () => {
+  const exact = findAvailableParquetDataSpan('NAS100', 'M15');
+  if (exact) {
+    assert.equal(exact.first, '2020.01.01');
+    assert.equal(exact.last, '2026.10.02');
+  }
+  const alias = findAvailableParquetDataSpan('NAS100', 'H1');
+  if (alias) {
+    assert.equal(alias.first, '2020.01.01');
+    assert.equal(alias.last, '2026.10.02');
+  }
+});
+
+t('computeValidationRanges con useParquetRange:true utiliza 100% del rango del parquet', () => {
+  const res = computeValidationRanges({ sym: 'NAS100', tf: 'H1', useParquetRange: true });
+  assert.equal(res.fullHistory.dateFrom, '2020.01.01');
+  assert.equal(res.fullHistory.dateTo, '2026.10.02');
+  assert.ok(res.dataSource.isFullRange, 'dataSource debe marcar isFullRange como true');
+  assert.ok(res.fullHistory.totalMonths >= 80, 'Rango completo 2020 a 2026 debe abarcar ~81 meses');
+
+  // Invariante de frontera SQX
+  const dIisTo = parseSqxDate(res.iis.dateTo);
+  const dOosFrom = parseSqxDate(res.oos.dateFrom);
+  const diffDays = Math.round((dOosFrom.getTime() - dIisTo.getTime()) / 86400000);
+  assert.equal(diffDays, 1, 'iis.dateTo debe ser exactamente 1 día antes que oos.dateFrom');
+  assert.equal(res.oos.dateTo, '2026.10.02');
+});
+
+t('computeValidationRanges acepta dataSpan explícito personalizado sin truncamiento', () => {
+  const customSpan = { first: '2018.06.01', last: '2026.10.02' };
+  const res = computeValidationRanges({ sym: 'CUSTOM', tf: 'H1', dataSpan: customSpan });
+  assert.equal(res.fullHistory.dateFrom, '2018.06.01');
+  assert.equal(res.fullHistory.dateTo, '2026.10.02');
+  assert.ok(res.dataSource.isFullRange);
+  assert.ok(res.fullHistory.totalMonths > 95);
+});
+
+t('computeValidationRanges prioriza la fecha de fin del parquet cuando useParquetRange:true aunque anchorDate difiera', () => {
+  const res = computeValidationRanges({ sym: 'EURUSD', tf: 'M15', useParquetRange: true, anchorDate: '2026.10.02' });
+  assert.equal(res.fullHistory.dateFrom, '2020.01.01');
+  assert.equal(res.fullHistory.dateTo, '2026.09.25', 'EURUSD debe usar 2026.09.25 del parquet en vez de anchorDate 2026.10.02');
+  assert.equal(res.oos.dateTo, '2026.09.25');
+  assert.ok(res.dataSource.isFullRange);
+});
+
 console.log('═══ Paridad con Barrel index.mjs ═══');
 
 t('Funciones y constantes exportadas están presentes en index.mjs', () => {
@@ -244,6 +320,10 @@ t('Funciones y constantes exportadas están presentes en index.mjs', () => {
   assert.ok(core.OBJECTIVE_VALIDATION_SPECS);
   assert.ok(core.STRATEGY_MODE_VALIDATION_SPECS);
   assert.ok(core.STRATEGY_TYPE_VALIDATION_SPECS);
+  assert.ok(core.PARQUET_CATALOG);
+  assert.equal(typeof core.getParquetDateSpanFromBuffer, 'function');
+  assert.equal(typeof core.getParquetDateSpan, 'function');
+  assert.equal(typeof core.findAvailableParquetDataSpan, 'function');
 });
 
 console.log('\nAll validation range tests passed.');

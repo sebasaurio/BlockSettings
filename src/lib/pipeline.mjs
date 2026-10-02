@@ -77,6 +77,8 @@ export async function runCalibration(input, { requestUrl }) {
     kit: input.kit,
     objective: input.objective,
     anchorDate: input.anchorDate,
+    useParquetRange: input.useParquetRange !== false,
+    dataSpan: input.dataSpan,
   });
 
   return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename, validation };

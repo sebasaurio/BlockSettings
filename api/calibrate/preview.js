@@ -1590,6 +1590,139 @@ function normalizeTimeframeKey(tf) {
   if (s === "1W" || s === "W1" || s === "10080M" || s === "WEEKLY") return "W1";
   return "H1";
 }
+var PARQUET_CATALOG = {
+  "NAS100_M15": { symbol: "NAS100", tf: "M15", first: "2020.01.01", last: "2026.10.02", bars: 154145, source: "NAS100_M15.parquet" },
+  "NAS100": { symbol: "NAS100", tf: "M15", first: "2020.01.01", last: "2026.10.02", bars: 154145, source: "NAS100_M15.parquet" },
+  "XAUUSD_M15": { symbol: "XAUUSD", tf: "M15", first: "2020.01.01", last: "2026.10.02", bars: 159688, source: "XAUUSD_M15.parquet" },
+  "XAUUSD": { symbol: "XAUUSD", tf: "M15", first: "2020.01.01", last: "2026.10.02", bars: 159688, source: "XAUUSD_M15.parquet" },
+  "EURUSD_M15": { symbol: "EURUSD", tf: "M15", first: "2020.01.01", last: "2026.09.25", bars: 167380, source: "EURUSD_M15.parquet" },
+  "EURUSD": { symbol: "EURUSD", tf: "M15", first: "2020.01.01", last: "2026.09.25", bars: 167380, source: "EURUSD_M15.parquet" }
+};
+function getParquetDateSpanFromBuffer(buf) {
+  if (!buf || buf.length < 12) return null;
+  const len = buf.length;
+  if (buf[len - 4] !== 80 || buf[len - 3] !== 65 || buf[len - 2] !== 82 || buf[len - 1] !== 49) {
+    return null;
+  }
+  const metaLen = (buf[len - 8] | buf[len - 7] << 8 | buf[len - 6] << 16 | buf[len - 5] << 24) >>> 0;
+  if (metaLen <= 0 || metaLen > len - 8) return null;
+  const metaStart = len - 4 - metaLen;
+  const meta = buf.subarray ? buf.subarray(metaStart, metaStart + metaLen) : buf.slice(metaStart, metaStart + metaLen);
+  const timeColNames = ["timestamp", "time", "datetime", "date"];
+  for (const name of timeColNames) {
+    const nameBytes = [];
+    for (let c = 0; c < name.length; c++) nameBytes.push(name.charCodeAt(c));
+    const occurrences = [];
+    for (let i = 0; i <= meta.length - nameBytes.length; i++) {
+      let match = true;
+      for (let j = 0; j < nameBytes.length; j++) {
+        if (meta[i + j] !== nameBytes[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) occurrences.push(i);
+    }
+    if (occurrences.length === 0) continue;
+    const candidates = [];
+    for (const idx of occurrences) {
+      const scanEnd = Math.min(meta.length, idx + 600);
+      for (let i = idx; i <= scanEnd - 10; i++) {
+        if (meta[i] === 24 && meta[i + 1] === 8) {
+          const lo = (meta[i + 2] | meta[i + 3] << 8 | meta[i + 4] << 16 | meta[i + 5] << 24) >>> 0;
+          const hi = (meta[i + 6] | meta[i + 7] << 8 | meta[i + 8] << 16 | meta[i + 9] << 24) >>> 0;
+          const val = BigInt(lo) | BigInt(hi) << 32n;
+          if (val > 315532800000n && val < 2524608000000n) {
+            candidates.push(Number(val));
+          } else if (val > 315532800000000n && val < 2524608000000000n) {
+            candidates.push(Number(val / 1000n));
+          } else if (val > 315532800000000000n && val < 2524608000000000000n) {
+            candidates.push(Number(val / 1000000n));
+          }
+        }
+      }
+    }
+    if (candidates.length >= 2) {
+      const minMs = Math.min(...candidates);
+      const maxMs = Math.max(...candidates);
+      const dMin = new Date(minMs);
+      const dMax = new Date(maxMs);
+      return {
+        first: formatSqxDate(dMin),
+        last: formatSqxDate(dMax),
+        firstIso: dMin.toISOString(),
+        lastIso: dMax.toISOString(),
+        firstMs: minMs,
+        lastMs: maxMs
+      };
+    }
+  }
+  return null;
+}
+function getParquetDateSpan(filePath) {
+  try {
+    if (typeof process === "undefined" || !process.versions || !process.versions.node) return null;
+    const fs = new Function('return typeof require !== "undefined" ? require("fs") : null')();
+    if (!fs || !fs.existsSync(filePath)) return null;
+    const stat = fs.statSync(filePath);
+    if (stat.size < 12) return null;
+    const fd = fs.openSync(filePath, "r");
+    const readLen = Math.min(stat.size, 65536);
+    const buf = Buffer.alloc(readLen);
+    fs.readSync(fd, buf, 0, readLen, stat.size - readLen);
+    fs.closeSync(fd);
+    const span = getParquetDateSpanFromBuffer(buf);
+    if (span) {
+      return { ...span, sourceFile: filePath };
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+function findAvailableParquetDataSpan(symbol, tf, searchDirs = []) {
+  if (typeof process === "undefined" || !process.versions || !process.versions.node) return null;
+  const fs = new Function('return typeof require !== "undefined" ? require("fs") : null')();
+  const path = new Function('return typeof require !== "undefined" ? require("path") : null')();
+  if (!fs || !path) return null;
+  const symClean = String(symbol || "").toUpperCase().trim();
+  const tfClean = normalizeTimeframeKey(tf || "H1");
+  const dirs = [
+    ...searchDirs,
+    path.resolve(process.cwd(), "data"),
+    path.resolve(process.cwd(), "..", "SQXTools", "data"),
+    path.resolve(process.cwd())
+  ];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const files = fs.readdirSync(dir);
+      const exact = files.find((f) => f.toUpperCase() === `${symClean}_${tfClean}.PARQUET`);
+      if (exact) {
+        const fullPath = path.join(dir, exact);
+        const span = getParquetDateSpan(fullPath);
+        if (span) return { ...span, sourceFile: exact, fullPath };
+      }
+      const symFiles = files.filter((f) => f.toUpperCase().startsWith(`${symClean}_`) && f.toLowerCase().endsWith(".parquet"));
+      if (symFiles.length > 0) {
+        symFiles.sort((a, b) => {
+          try {
+            return fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs;
+          } catch (_) {
+            return 0;
+          }
+        });
+        for (const sf of symFiles) {
+          const fullPath = path.join(dir, sf);
+          const span = getParquetDateSpan(fullPath);
+          if (span) return { ...span, sourceFile: sf, fullPath };
+        }
+      }
+    } catch (_) {
+    }
+  }
+  return null;
+}
 function computeValidationRanges(opts = {}) {
   const sym = String(opts.sym || "NAS100").toUpperCase().trim();
   const tfKey = normalizeTimeframeKey(opts.tf || opts.timeframe || "H1");
@@ -1668,8 +1801,69 @@ function computeValidationRanges(opts = {}) {
       dirNote = `Direcci\xF3n ${direction.toUpperCase()} en Forex: expuesta al diferencial de tasas de inter\xE9s (Carry Trade) del par. El IIS debe verificar si el sesgo sobrevive a cambios de pol\xEDtica monetaria.`;
     }
   }
-  let totalMonths = tfSpec.idealSpanMonths * spanMult;
-  totalMonths = Math.max(tfSpec.minSpanMonths, Math.min(tfSpec.maxSpanMonths * 1.3, totalMonths));
+  const useParquet = opts.useParquetRange || opts.useFullRange || Boolean(opts.dataSpan) || Boolean(opts.parquetPath);
+  let resolvedSpan = opts.dataSpan || null;
+  let dataSource = null;
+  if (useParquet && !resolvedSpan) {
+    if (opts.parquetPath) {
+      resolvedSpan = getParquetDateSpan(opts.parquetPath);
+      if (resolvedSpan) {
+        dataSource = { type: "parquet_file", file: opts.parquetPath, isFullRange: true };
+      }
+    }
+    if (!resolvedSpan) {
+      resolvedSpan = findAvailableParquetDataSpan(sym, tfKey);
+      if (resolvedSpan) {
+        dataSource = { type: "parquet_file", file: resolvedSpan.sourceFile || resolvedSpan.fullPath, isFullRange: true };
+      }
+    }
+    if (!resolvedSpan) {
+      const cat = PARQUET_CATALOG[`${sym}_${tfKey}`] || PARQUET_CATALOG[sym];
+      if (cat) {
+        resolvedSpan = cat;
+        dataSource = { type: "parquet_catalog", file: cat.source, isFullRange: true };
+      }
+    }
+  } else if (resolvedSpan) {
+    dataSource = {
+      type: resolvedSpan.sourceFile ? "parquet_file" : "custom_data_span",
+      file: resolvedSpan.sourceFile || "custom",
+      isFullRange: true
+    };
+  }
+  let dStart = null;
+  let dEnd = null;
+  let totalDays = 0;
+  let totalMonths = 0;
+  const msDay = 864e5;
+  if (resolvedSpan && (resolvedSpan.first || resolvedSpan.from || resolvedSpan.dateFrom)) {
+    dStart = parseSqxDate(resolvedSpan.first || resolvedSpan.from || resolvedSpan.dateFrom || opts.dateFrom);
+    if (useParquet && (resolvedSpan.last || resolvedSpan.to || resolvedSpan.dateTo)) {
+      dEnd = parseSqxDate(resolvedSpan.last || resolvedSpan.to || resolvedSpan.dateTo);
+    } else {
+      dEnd = opts.anchorDate ? parseSqxDate(opts.anchorDate) : parseSqxDate(resolvedSpan.last || resolvedSpan.to || resolvedSpan.dateTo || opts.dateTo);
+    }
+  } else if (opts.dateFrom && (opts.dateTo || opts.anchorDate)) {
+    dStart = parseSqxDate(opts.dateFrom);
+    dEnd = parseSqxDate(opts.anchorDate || opts.dateTo);
+  }
+  const isFullRangeApplied = Boolean(dStart && dEnd && dStart < dEnd);
+  if (isFullRangeApplied) {
+    totalDays = Math.max(1, Math.round((dEnd.getTime() - dStart.getTime()) / msDay));
+    totalMonths = parseFloat((totalDays / 30.4375).toFixed(1));
+  } else {
+    totalMonths = tfSpec.idealSpanMonths * spanMult;
+    totalMonths = Math.max(tfSpec.minSpanMonths, Math.min(tfSpec.maxSpanMonths * 1.3, totalMonths));
+    totalDays = Math.round(totalMonths * 30.4375);
+    dEnd = opts.anchorDate ? parseSqxDate(opts.anchorDate) : null;
+    if (!dEnd && resolvedSpan && (resolvedSpan.last || resolvedSpan.to)) {
+      dEnd = parseSqxDate(resolvedSpan.last || resolvedSpan.to);
+    }
+    if (!dEnd) {
+      dEnd = /* @__PURE__ */ new Date();
+    }
+    dStart = new Date(dEnd.getTime() - totalDays * msDay);
+  }
   let effectiveOosRatio = tfSpec.oosRatio + (objSpec.oosRatioModifier || 0) + kitOosModifier;
   effectiveOosRatio = Math.max(0.1, Math.min(0.38, effectiveOosRatio));
   let oosMonths = totalMonths * effectiveOosRatio;
@@ -1680,28 +1874,17 @@ function computeValidationRanges(opts = {}) {
   const minFloor = Math.min(objSpec.minOosMonths || 3, Math.max(2, totalMonths * 0.04));
   oosMonths = Math.min(totalMonths * 0.4, Math.max(minFloor, oosMonths));
   if (objSpec.maxOosMonths) oosMonths = Math.min(objSpec.maxOosMonths, oosMonths);
-  const iisMonths = totalMonths - oosMonths;
-  let dEnd = opts.anchorDate ? parseSqxDate(opts.anchorDate) : null;
-  if (!dEnd) {
-    if (opts.dataSpan && opts.dataSpan.last) {
-      dEnd = parseSqxDate(opts.dataSpan.last);
-    }
-    if (!dEnd) {
-      dEnd = new Date(Date.UTC(2026, 8, 24));
-    }
-  }
   const oosDays = Math.round(oosMonths * 30.4375);
-  const totalDays = Math.round(totalMonths * 30.4375);
-  const iisDays = totalDays - oosDays;
-  const msDay = 864e5;
-  const dStart = new Date(dEnd.getTime() - totalDays * msDay);
   const dOosFrom = new Date(dEnd.getTime() - oosDays * msDay);
   const dIisTo = new Date(dOosFrom.getTime() - msDay);
+  const iisDays = Math.round((dIisTo.getTime() - dStart.getTime()) / msDay);
+  const iisMonths = parseFloat((iisDays / 30.4375).toFixed(1));
+  const finalOosMonths = parseFloat((oosDays / 30.4375).toFixed(1));
   const isFromString = formatSqxDate(dStart);
   const isToString = formatSqxDate(dIisTo);
   const oosFromString = formatSqxDate(dOosFrom);
   const oosToString = formatSqxDate(dEnd);
-  const iisPct = parseFloat((100 * (1 - oosDays / totalDays)).toFixed(1));
+  const iisPct = parseFloat((100 * (iisDays / totalDays)).toFixed(1));
   const oosPct = parseFloat((100 * (oosDays / totalDays)).toFixed(1));
   const sessionFraction = assetType === "crypto" ? 1 : assetType === "forex_major" || assetType === "forex_minor" ? 0.71 : assetType === "commodity" ? 0.67 : assetType === "index" ? 0.45 : 0.19;
   const estimatedBars = Math.round(totalDays * tfSpec.barsPerDay * sessionFraction);
@@ -1722,8 +1905,13 @@ function computeValidationRanges(opts = {}) {
     `Temporalidad ${tfKey}: ${tfSpec.tfRationale}`,
     `Arquetipo ${assetType.toUpperCase()} (${sym}): ${assetSpec.cycleDescription} ${assetSpec.regimeRequirement}`,
     `Objetivo ${objSpec.label}: ${objSpec.rationale}`,
-    `Partici\xF3n matem\xE1tica: ${iisMonths.toFixed(1)} meses IIS (${iisPct}%) para evoluci\xF3n gen\xE9tica + ${oosMonths.toFixed(1)} meses OOS (${oosPct}%) para validaci\xF3n ciega de degradaci\xF3n.`
+    `Partici\xF3n matem\xE1tica: ${iisMonths.toFixed(1)} meses IIS (${iisPct}%) para evoluci\xF3n gen\xE9tica + ${finalOosMonths.toFixed(1)} meses OOS (${oosPct}%) para validaci\xF3n ciega de degradaci\xF3n.`
   ];
+  if (isFullRangeApplied) {
+    rationales.push(
+      `Historial completo de datos (Parquet): ${isFromString} a ${oosToString} (${totalMonths.toFixed(1)} meses). Se utiliza el 100% del rango disponible para validaci\xF3n y testing sin recortes ni fechas fijas arbitrarias.`
+    );
+  }
   if (dirNote) rationales.push(dirNote);
   if (kitRationales.length > 0) rationales.push(...kitRationales);
   return {
@@ -1758,11 +1946,23 @@ function computeValidationRanges(opts = {}) {
       name: "Out-of-Sample Puro (OOS)",
       dateFrom: oosFromString,
       dateTo: oosToString,
-      months: parseFloat(oosMonths.toFixed(1)),
+      months: finalOosMonths,
       days: oosDays,
       pct: oosPct,
       type: "oos",
       description: "Muestra no vista para auditar retenci\xF3n de Sharpe, Win Rate y Profit Factor (degradaci\xF3n <35% aceptable; \u226570% robust edge)."
+    },
+    dataSource: dataSource ? {
+      ...dataSource,
+      dateFrom: isFromString,
+      dateTo: oosToString,
+      totalAvailableDays: totalDays,
+      totalAvailableMonths: totalMonths
+    } : {
+      type: "synthetic_formula",
+      isFullRange: false,
+      dateFrom: isFromString,
+      dateTo: oosToString
     },
     metrics: {
       estimatedBars,
@@ -1842,7 +2042,9 @@ async function runCalibration(input, { requestUrl }) {
     strategy: input.strategy,
     kit: input.kit,
     objective: input.objective,
-    anchorDate: input.anchorDate
+    anchorDate: input.anchorDate,
+    useParquetRange: input.useParquetRange !== false,
+    dataSpan: input.dataSpan
   });
   return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename, validation };
 }

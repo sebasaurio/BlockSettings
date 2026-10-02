@@ -849,13 +849,20 @@
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;background:var(--surface2);padding:8px 12px;border-radius:6px;border:1px solid var(--border)">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-size:11px;font-weight:700;color:var(--label)">📅 Fecha Ancla (Fin OOS):</span>
-            <input type="text" class="bsg-input" v-model="validationAnchorDate" placeholder="YYYY.MM.DD" style="width:110px;padding:3px 6px;font-size:11px;font-family:monospace;text-align:center" title="Fecha final del periodo de backtest (SQX format YYYY.MM.DD)" />
-            <button class="bsg-preset-btn" style="padding:2px 8px;font-size:10px" @click="validationAnchorDate = '2026.09.24'" title="Restablecer a fecha de referencia canónica 2026.09.24">
-              2026.09.24
+            <input type="text" class="bsg-input" v-model="validationAnchorDate" :placeholder="validationData.fullHistory.dateTo" style="width:110px;padding:3px 6px;font-size:11px;font-family:monospace;text-align:center" title="Fecha final del periodo de backtest (SQX format YYYY.MM.DD)" />
+            <button class="bsg-preset-btn" style="padding:2px 8px;font-size:10px" @click="setValidationAnchorParquet" title="Fijar a la fecha final disponible del dataset Parquet">
+              Fin Parquet ({{ validationData.fullHistory.dateTo }})
             </button>
             <button class="bsg-preset-btn" style="padding:2px 8px;font-size:10px" @click="setValidationAnchorToday" title="Fijar a la fecha actual">
               Hoy
             </button>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer;margin-left:6px;user-select:none;color:var(--label)">
+              <input type="checkbox" v-model="validationUseParquet" style="cursor:pointer" />
+              <span>Usar 100% Parquet</span>
+            </label>
+            <span v-if="validationData.dataSource && validationData.dataSource.isFullRange" class="bsg-rr-badge" style="background:var(--primary-light);color:var(--primary);border:1px solid var(--primary);font-size:10px" :title="'Dataset activo: ' + (validationData.dataSource.file || validationData.dataSource.type)">
+              ⚡ Parquet: {{ validationData.fullHistory.dateFrom }} → {{ validationData.fullHistory.dateTo }}
+            </span>
           </div>
           <div style="font-size:11px;color:var(--muted)">
             <span>Historial Total: <strong>{{ validationData.fullHistory.totalMonths }} meses</strong> (~{{ (validationData.fullHistory.totalMonths / 12).toFixed(1) }} años)</span>
@@ -1537,6 +1544,7 @@ const {
   validatePatchedDoc, validatePatchedString, parseDefaultParams,
   extractZipEntry, buildZip,
   computeValidationRanges, TIMEFRAME_VALIDATION_SPECS, OBJECTIVE_VALIDATION_SPECS, STRATEGY_TYPE_VALIDATION_SPECS, buildOutOfSampleXml,
+  PARQUET_CATALOG,
 } = BSG_CORE;
 
 if (typeof computeRanges !== 'function') {
@@ -3755,7 +3763,8 @@ function bsgInit() {
 
       // ── Partición de Validación Cuantitativa IIS & OOS ───────────────
       const validationObjective = Vue.ref('prop_pass');
-      const validationAnchorDate = Vue.ref('2026.09.24');
+      const validationAnchorDate = Vue.ref('');
+      const validationUseParquet = Vue.ref(true);
       const validationXmlMode = Vue.ref('oos');
       const validationCopyStatus = Vue.ref('');
 
@@ -3765,7 +3774,33 @@ function bsgInit() {
         const m = String(d.getUTCMonth() + 1).padStart(2, '0');
         const day = String(d.getUTCDate()).padStart(2, '0');
         validationAnchorDate.value = `${y}.${m}.${day}`;
+        validationUseParquet.value = false;
       }
+
+      function setValidationAnchorParquet() {
+        if (validationData.value?.fullHistory?.dateTo) {
+          validationAnchorDate.value = validationData.value.fullHistory.dateTo;
+        } else {
+          const d = new Date();
+          const y = d.getUTCFullYear();
+          const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const day = String(d.getUTCDate()).padStart(2, '0');
+          validationAnchorDate.value = `${y}.${m}.${day}`;
+        }
+        validationUseParquet.value = true;
+      }
+
+      Vue.watch(validationUseParquet, (val) => {
+        if (val) {
+          validationAnchorDate.value = '';
+        }
+      });
+
+      Vue.watch(() => cfg.selectedSym.value?.sym, () => {
+        if (validationUseParquet.value) {
+          validationAnchorDate.value = '';
+        }
+      });
 
       const validationData = Vue.computed(() => {
         const sym = cfg.selectedSym.value?.sym || 'NAS100';
@@ -3784,6 +3819,7 @@ function bsgInit() {
           objective,
           anchorDate: validationAnchorDate.value,
           assetType,
+          useParquetRange: validationUseParquet.value,
         });
       });
 
@@ -3972,9 +4008,10 @@ function bsgInit() {
         sltpAnalyzeMode, sltpAnalysis, sltpAnalyzing, sltpAnalysisError,
         runSltpAnalysis,
         // Validación IIS & OOS
-        validationObjective, validationAnchorDate, validationXmlMode, setValidationAnchorToday,
+        validationObjective, validationAnchorDate, validationUseParquet, validationXmlMode,
+        setValidationAnchorToday, setValidationAnchorParquet,
         validationData, copyValidationSqxXml, validationCopyStatus,
-        OBJECTIVE_VALIDATION_SPECS, STRATEGY_TYPE_VALIDATION_SPECS,
+        OBJECTIVE_VALIDATION_SPECS, STRATEGY_TYPE_VALIDATION_SPECS, PARQUET_CATALOG,
         // F5: Symbol Specifications → SQX
         sqxSpecDrag: sqspec.sqxSpecDrag, sqxSpecCleanSuffix: sqspec.sqxSpecCleanSuffix,
         sqxSpecConvertFx: sqspec.sqxSpecConvertFx,
