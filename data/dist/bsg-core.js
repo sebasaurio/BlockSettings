@@ -35,10 +35,13 @@ var BSG_CORE = (() => {
     INDICATORS: () => INDICATORS,
     IND_NAME: () => IND_NAME,
     KITS: () => KITS,
+    PERCENTILE_SPECS: () => PERCENTILE_SPECS,
     PIP_SIZES: () => PIP_SIZES,
     REF_PRICE: () => REF_PRICE,
     SENTINEL_VALS: () => SENTINEL_VALS,
+    SLTP_ALL_PROFILE_KEYS: () => SLTP_ALL_PROFILE_KEYS,
     SLTP_DYNAMIC_PROFILES: () => SLTP_DYNAMIC_PROFILES,
+    SLTP_OBJECTIVE_PROFILES: () => SLTP_OBJECTIVE_PROFILES,
     SLTP_PROFILES: () => SLTP_PROFILES,
     SLTP_PROFILE_ORDER: () => SLTP_PROFILE_ORDER,
     SLTP_RR_DEFAULT: () => SLTP_RR_DEFAULT,
@@ -67,16 +70,20 @@ var BSG_CORE = (() => {
     classifySym: () => classifySym,
     computeAdx: () => computeAdx,
     computeBbWidthPct: () => computeBbWidthPct,
+    computeEmpiricalBounds: () => computeEmpiricalBounds,
     computeExcursions: () => computeExcursions,
     computeExitAfterBarsRange: () => computeExitAfterBarsRange,
+    computeMarketDerivedRanges: () => computeMarketDerivedRanges,
     computeMarketMetrics: () => computeMarketMetrics,
     computeRanges: () => computeRanges,
     computeSltpRanges: () => computeSltpRanges,
     computeSwingRange: () => computeSwingRange,
+    computeTrailingRanges: () => computeTrailingRanges,
     computeVolPct: () => computeVolPct,
     computeVolRegime: () => computeVolRegime,
     computeWilderAtr: () => computeWilderAtr,
     cssAttrEscape: () => cssAttrEscape,
+    detectMarketTags: () => detectMarketTags,
     escRe: () => escRe,
     extractZipEntry: () => extractZipEntry,
     filterPatchesByDirection: () => filterPatchesByDirection,
@@ -94,6 +101,7 @@ var BSG_CORE = (() => {
     sha256Hex: () => sha256Hex,
     sltpIntervalFor: () => sltpIntervalFor,
     sltpPipSize: () => sltpPipSize,
+    spreadGuard: () => spreadGuard,
     suggestSl2bePips: () => suggestSl2bePips,
     tfMult: () => tfMult,
     tfScale: () => tfScale,
@@ -1340,10 +1348,11 @@ var BSG_CORE = (() => {
     if (!Number.isFinite(rangeAtr) || rangeAtr <= 0) return null;
     return { high: hi, low: lo, rangeAtr };
   }
-  function computeExcursions(bars, horizon = 12) {
+  function computeExcursions(bars, horizon = 12, direction = "long") {
     if (!Array.isArray(bars) || bars.length < 114 + horizon) return null;
     const atrs = atrSeries(bars, 14);
-    const mfe = [], mae = [];
+    const mfeLong = [], maeLong = [];
+    const mfeShort = [], maeShort = [];
     for (let i = 14; i + horizon < bars.length; i++) {
       const a = atrs[i - 14];
       if (!(a > 0)) continue;
@@ -1352,17 +1361,45 @@ var BSG_CORE = (() => {
         if (bars[j].h > hi) hi = bars[j].h;
         if (bars[j].l < lo) lo = bars[j].l;
       }
-      mfe.push((hi - bars[i].c) / a);
-      mae.push((bars[i].c - lo) / a);
+      const c = bars[i].c;
+      if (direction === "long" || direction === "both") {
+        mfeLong.push((hi - c) / a);
+        maeLong.push((c - lo) / a);
+      }
+      if (direction === "short" || direction === "both") {
+        mfeShort.push((c - lo) / a);
+        maeShort.push((hi - c) / a);
+      }
+    }
+    let mfe, mae;
+    if (direction === "long") {
+      mfe = mfeLong;
+      mae = maeLong;
+    } else if (direction === "short") {
+      mfe = mfeShort;
+      mae = maeShort;
+    } else {
+      mfe = [...mfeLong, ...mfeShort];
+      mae = [...maeLong, ...maeShort];
     }
     if (mfe.length < 100) return null;
     const qs = (arr, ps) => {
       const s = [...arr].sort((a, b) => a - b);
       return ps.map((p) => s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))]);
     };
+    const pList = [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95];
+    const mfeQs = qs(mfe, pList);
+    const maeQs = qs(mae, pList);
+    const mfeObj = {};
+    const maeObj = {};
+    pList.forEach((p, idx) => {
+      const k = `p${Math.round(p * 100)}`;
+      mfeObj[k] = mfeQs[idx];
+      maeObj[k] = maeQs[idx];
+    });
     const [mfeP45, mfeP65] = qs(mfe, [0.45, 0.65]);
     const [maeP30, maeP50] = qs(mae, [0.3, 0.5]);
-    return { samples: mfe.length, mfeP45, mfeP65, maeP30, maeP50 };
+    return { samples: mfe.length, direction, mfe: mfeObj, mae: maeObj, mfeP45, mfeP65, maeP30, maeP50 };
   }
   function volChange(series) {
     if (!series || series.length < 21) return null;
@@ -1383,7 +1420,7 @@ var BSG_CORE = (() => {
     const adx = computeAdx(bars, 14);
     const bb = computeBbWidthPct(bars, 20, 2);
     const swing = computeSwingRange(bars, effAtr, 20);
-    const exc = computeExcursions(bars, opts.horizon || 12);
+    const exc = computeExcursions(bars, opts.horizon || 12, opts.direction || "long");
     const trend = adx ? { strength: adx.adx, dir: adx.diPlus >= adx.diMinus ? "up" : "down", diPlus: adx.diPlus, diMinus: adx.diMinus } : null;
     return {
       bars: bars.length,
@@ -1398,6 +1435,7 @@ var BSG_CORE = (() => {
       maeP30: exc ? exc.maeP30 : null,
       maeP50: exc ? exc.maeP50 : null,
       mfeSamples: exc ? exc.samples : 0,
+      excursions: exc || null,
       squeeze: bb ? bb.pct < 0.25 : false,
       hasData: Boolean(adx || bb || vol)
     };
@@ -1429,12 +1467,14 @@ var BSG_CORE = (() => {
         if (tpHi < tpLo) tpLo = tpHi / 1.25;
       }
     }
-    slLo = clamp(r2(slLo), 0.3, 4.5);
-    slHi = clamp(r2(slHi), slLo + 0.05, 4.5);
-    if (slHi <= slLo) slHi = r2(Math.min(4.5, slLo * 1.25));
-    tpLo = clamp(r2(tpLo), 0.5, 12);
-    tpHi = clamp(r2(tpHi), tpLo + 0.05, 12);
-    if (tpHi <= tpLo) tpHi = r2(Math.min(12, tpLo * 1.25));
+    const slBounds = opts.slBounds || [0.3, 4.5];
+    const tpBounds = opts.tpBounds || [0.5, 12];
+    slLo = clamp(r2(slLo), slBounds[0], slBounds[1]);
+    slHi = clamp(r2(slHi), slLo + 0.05, slBounds[1]);
+    if (slHi <= slLo) slHi = r2(Math.min(slBounds[1], slLo * 1.25));
+    tpLo = clamp(r2(tpLo), tpBounds[0], tpBounds[1]);
+    tpHi = clamp(r2(tpHi), tpLo + 0.05, tpBounds[1]);
+    if (tpHi <= tpLo) tpHi = r2(Math.min(tpBounds[1], tpLo * 1.25));
     return { sl: [slLo, slHi], tp: [tpLo, tpHi] };
   }
   function tfBucket(tfMins) {
@@ -1534,6 +1574,174 @@ var BSG_CORE = (() => {
       const meta = SLTP_DYNAMIC_PROFILES.find((p) => p.key === d.key) || {};
       return { ...meta, ...d };
     });
+  }
+  function computeEmpiricalBounds(exc) {
+    if (!exc || !exc.mae || !exc.mfe) return { sl: [0.3, 4.5], tp: [0.5, 12] };
+    return {
+      sl: [clamp(r2(exc.mae.p10 * 0.8), 0.1, 2), clamp(r2(exc.mae.p95 * 1.2), 1, 8)],
+      tp: [clamp(r2(exc.mfe.p10 * 0.8), 0.2, 3), clamp(r2(exc.mfe.p95 * 1.2), 2, 20)]
+    };
+  }
+  function computeMarketDerivedRanges(exc, percentileSpec, rr = 2, opts = {}) {
+    if (!exc || !exc.mae || !exc.mfe) return null;
+    const slSpec = percentileSpec.sl;
+    const tpSpec = percentileSpec.tp;
+    const slLo = exc.mae[slSpec.lo || slSpec[0]];
+    const slHi = exc.mae[slSpec.hi || slSpec[1]];
+    let tpLo, tpHi;
+    if (tpSpec) {
+      tpLo = exc.mfe[tpSpec.lo || tpSpec[0]];
+      tpHi = exc.mfe[tpSpec.hi || tpSpec[1]];
+    } else {
+      tpLo = slLo * rr;
+      tpHi = slHi * rr;
+    }
+    const minRr = opts.minRr || 1;
+    if (tpLo / slHi < minRr) {
+      tpLo = slHi * minRr;
+    }
+    const bounds = opts.bounds || computeEmpiricalBounds(exc);
+    return {
+      sl: [clamp(r2(slLo), bounds.sl[0], bounds.sl[1]), clamp(r2(slHi), bounds.sl[0], bounds.sl[1])],
+      tp: [clamp(r2(tpLo), bounds.tp[0], bounds.tp[1]), clamp(r2(tpHi), bounds.tp[0], bounds.tp[1])],
+      source: "market",
+      rr: r2((tpLo + tpHi) / 2 / ((slLo + slHi) / 2))
+    };
+  }
+  var PERCENTILE_SPECS = {
+    ultra_tight: { sl: ["p10", "p20"], tp: ["p20", "p40"] },
+    aggressive: { sl: ["p20", "p35"], tp: ["p45", "p70"] },
+    tight: { sl: ["p25", "p40"], tp: ["p40", "p60"] },
+    medium: { sl: ["p30", "p45"], tp: ["p45", "p65"] },
+    recommended: { sl: ["p30", "p50"], tp: ["p45", "p65"] },
+    high: { sl: ["p40", "p60"], tp: ["p55", "p75"] },
+    conservative: { sl: ["p50", "p75"], tp: ["p60", "p80"] },
+    ultra_wide: { sl: ["p65", "p85"], tp: ["p70", "p90"] },
+    high_winrate: { sl: ["p40", "p55"], tp: ["p35", "p50"] },
+    max_payoff: { sl: ["p30", "p45"], tp: ["p80", "p95"] },
+    breakeven_focused: { sl: ["p20", "p35"], tp: ["p55", "p80"] },
+    low_drawdown: { sl: ["p15", "p30"], tp: ["p35", "p55"] },
+    news_safe: { sl: ["p65", "p85"], tp: ["p55", "p75"] }
+  };
+  function detectMarketTags(metrics) {
+    if (!metrics || !metrics.hasData) return [];
+    const tags = [];
+    if (metrics.adx != null && metrics.adx > 25) {
+      const dir = metrics.trend ? metrics.trend.dir : "up";
+      tags.push({
+        key: "trending",
+        label: `Tendencia ${dir === "up" ? "alcista" : "bajista"}`,
+        icon: dir === "up" ? "\u{1F4C8}" : "\u{1F4C9}",
+        effect: "TP +1 banda de percentiles, periodo ATR m\xE1s corto",
+        adx: metrics.adx,
+        dir
+      });
+    }
+    if (metrics.adx != null && metrics.adx < 20 && metrics.squeeze) {
+      tags.push({
+        key: "ranging",
+        label: "Lateral (squeeze)",
+        icon: "\u2194\uFE0F",
+        effect: "SL -10%, TP -15%, reducir holding period"
+      });
+    }
+    if (metrics.volPct != null && metrics.volPct > 0.75) {
+      tags.push({
+        key: "volatile",
+        label: "Volatilidad alta",
+        icon: "\u26A1",
+        effect: "SL +10%, periodo ATR m\xE1s corto, horizonte de excursi\xF3n reducido",
+        volPct: metrics.volPct
+      });
+    }
+    if (metrics.volPct != null && metrics.volPct < 0.25) {
+      tags.push({
+        key: "calm",
+        label: "Mercado calmado",
+        icon: "\u{1F634}",
+        effect: "SL -10%, periodo ATR m\xE1s largo, reducir ruido",
+        volPct: metrics.volPct
+      });
+    }
+    if (metrics.volChange != null && metrics.volChange > 1.3) {
+      tags.push({
+        key: "vol_rising",
+        label: "Vol. en expansi\xF3n",
+        icon: "\u{1F53A}",
+        effect: "Periodo ATR corto, reacci\xF3n r\xE1pida al nuevo r\xE9gimen",
+        volChange: metrics.volChange
+      });
+    }
+    if (metrics.squeeze && !(metrics.adx != null && metrics.adx < 20)) {
+      tags.push({
+        key: "squeeze",
+        label: "Squeeze (contracci\xF3n)",
+        icon: "\u{1F504}",
+        effect: "SL m\xE1s ancho (breakout inminente), TP amplio"
+      });
+    }
+    if (metrics.mfeSamples > 0) {
+      tags.push({
+        key: "mfe_available",
+        label: `MFE/MAE (${metrics.mfeSamples} muestras)`,
+        icon: "\u{1F4CA}",
+        effect: "Rangos market-derived activados",
+        samples: metrics.mfeSamples
+      });
+    }
+    return tags;
+  }
+  function computeTrailingRanges(exc, atrPrice = 0, pip = 1) {
+    const r22 = (v) => parseFloat(v.toFixed(2));
+    const clamp3 = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const defaults = {
+      trailingDistance: { mult: { min: 0.5, max: 1.5, step: 0.1 }, pips: null },
+      trailingActivation: { mult: { min: 1, max: 2.5, step: 0.1 }, pips: null },
+      sl2beTrigger: { mult: { min: 0.3, max: 0.8, step: 0.1 }, pips: null },
+      source: "fallback"
+    };
+    if (!exc || !exc.mae || !exc.mfe) {
+      if (atrPrice > 0 && pip > 0) {
+        for (const k of ["trailingDistance", "trailingActivation", "sl2beTrigger"]) {
+          const m = defaults[k].mult;
+          defaults[k].pips = {
+            min: Math.max(1, Math.round(m.min * atrPrice / pip)),
+            max: Math.max(2, Math.round(m.max * atrPrice / pip)),
+            step: Math.max(1, Math.round(0.1 * atrPrice / pip)) || 1
+          };
+        }
+      }
+      return defaults;
+    }
+    const trailDistLo = clamp3(r22(exc.mae.p30), 0.3, 3);
+    const trailDistHi = clamp3(r22(exc.mae.p50), trailDistLo + 0.1, 4);
+    const trailActLo = clamp3(r22(exc.mfe.p25), 0.5, 3);
+    const trailActHi = clamp3(r22(exc.mfe.p45), trailActLo + 0.1, 5);
+    const beLo = clamp3(r22(exc.mfe.p15), 0.2, 2);
+    const beHi = clamp3(r22(exc.mfe.p30), beLo + 0.05, 3);
+    const toPips = (lo, hi) => {
+      if (!(atrPrice > 0) || !(pip > 0)) return null;
+      return {
+        min: Math.max(1, Math.round(lo * atrPrice / pip)),
+        max: Math.max(2, Math.round(hi * atrPrice / pip)),
+        step: Math.max(1, Math.round(0.1 * atrPrice / pip)) || 1
+      };
+    };
+    return {
+      trailingDistance: {
+        mult: { min: trailDistLo, max: trailDistHi, step: 0.1 },
+        pips: toPips(trailDistLo, trailDistHi)
+      },
+      trailingActivation: {
+        mult: { min: trailActLo, max: trailActHi, step: 0.1 },
+        pips: toPips(trailActLo, trailActHi)
+      },
+      sl2beTrigger: {
+        mult: { min: beLo, max: beHi, step: 0.1 },
+        pips: toPips(beLo, beHi)
+      },
+      source: "market"
+    };
   }
 
   // data/bsg-core/ranges.mjs
@@ -1746,6 +1954,13 @@ var BSG_CORE = (() => {
     { key: "conservative", label: "Conservador", icon: "\u{1F6E1}", desc: "M\xE1xima cobertura: menos stop-outs, m\xE1s p\xE9rdida por trade.", sl: { mult: [2.5, 4], period: [14, 35] }, tp: { mult: [5, 10], period: [14, 35] } },
     { key: "ultra_wide", label: "Ultra-amplio", icon: "\u{1F422}", desc: "Rango m\xE1ximo SQX (ATR hasta 5\xD7, periodo hasta 50).", sl: { mult: [3, 5], period: [14, 50] }, tp: { mult: [6, 12], period: [14, 50] } }
   ];
+  var SLTP_OBJECTIVE_PROFILES = [
+    { key: "high_winrate", label: "Alta Tasa de Acierto", icon: "\u{1F3AF}", desc: "SL \u2248 TP (R:R ~1:1), optimizado para win rate >55%.", sl: { mult: [0.8, 1.5], period: [10, 18] }, tp: { mult: [0.8, 1.5], period: [10, 18] } },
+    { key: "max_payoff", label: "M\xE1ximo Payoff", icon: "\u{1F4B0}", desc: "SL moderado, TP m\xE1ximo: deja correr ganadores.", sl: { mult: [1, 1.8], period: [12, 20] }, tp: { mult: [3.5, 7], period: [12, 20] } },
+    { key: "breakeven_focused", label: "Foco en BE", icon: "\u{1F504}", desc: "SL tight + BE trigger bajo, luego deja correr TP.", sl: { mult: [0.7, 1.2], period: [10, 16] }, tp: { mult: [2.5, 5], period: [10, 16] } },
+    { key: "low_drawdown", label: "Bajo Drawdown", icon: "\u{1F4C9}", desc: "SL ajustado para minimizar drawdown del equity.", sl: { mult: [0.5, 1], period: [8, 14] }, tp: { mult: [1.2, 2.5], period: [8, 14] } },
+    { key: "news_safe", label: "Resistente a News", icon: "\u{1F4F0}", desc: "SL amplio para resistir spikes de noticias.", sl: { mult: [2, 3.5], period: [14, 28] }, tp: { mult: [3, 6], period: [14, 28] } }
+  ];
   var SLTP_SQX_DEFAULTS = {
     fixedPips: { min: 5, max: 500, step: 5 },
     atrMult: { min: 1, max: 5, step: 0.1 },
@@ -1772,6 +1987,17 @@ var BSG_CORE = (() => {
   }
   var STRATEGY_SCALE = { scalping: 0.75, day: 1, swing: 1.25, position: 1.5 };
   var SLTP_STRATEGY_SCALE = STRATEGY_SCALE;
+  function spreadGuard(slPips, spreadPips) {
+    if (!(spreadPips > 0) || !(slPips > 0)) return { viable: true, warning: false, blocked: false, ratio: 0, minViableSl: 0 };
+    const ratio = parseFloat((spreadPips / slPips).toFixed(3));
+    return {
+      viable: ratio < 0.2,
+      warning: ratio >= 0.15 && ratio < 0.3,
+      blocked: ratio >= 0.3,
+      ratio,
+      minViableSl: parseFloat((spreadPips * 5).toFixed(2))
+    };
+  }
   function sltpNiceStep(v) {
     if (v <= 1) return 0.25;
     if (v <= 5) return 0.5;
@@ -1863,7 +2089,9 @@ var BSG_CORE = (() => {
     const rr = opts.rr > 0 ? opts.rr : SLTP_RR_DEFAULT[opts.strategyKey] || 2;
     const exitBarsRng = computeExitAfterBarsRange(tfMins);
     const horizon = Math.max(4, Math.round((exitBarsRng.min + exitBarsRng.max) / 2));
-    const metrics = Array.isArray(opts.bars) && opts.bars.length >= 60 ? computeMarketMetrics(opts.bars, realAtr > 0 ? realAtr : atrPrice, { horizon }) : null;
+    const metrics = Array.isArray(opts.bars) && opts.bars.length >= 60 ? computeMarketMetrics(opts.bars, realAtr > 0 ? realAtr : atrPrice, { horizon, direction: opts.direction || "long" }) : null;
+    const exc = metrics && metrics.excursions ? metrics.excursions : null;
+    const empBounds = exc ? computeEmpiricalBounds(exc) : null;
     const ts = tfScale(tfMins);
     const sts = STRATEGY_SCALE[opts.strategyKey] || 1;
     let volS = 1;
@@ -1891,9 +2119,20 @@ var BSG_CORE = (() => {
     };
     const profiles = {};
     for (const p of SLTP_PROFILES) {
-      const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
-      const sl = anchorSl(slRaw);
-      const adj = applyRrToSl(sl, rr, metrics, {});
+      const spec = PERCENTILE_SPECS ? PERCENTILE_SPECS[p.key] : null;
+      const mdr = exc && spec && typeof computeMarketDerivedRanges === "function" ? computeMarketDerivedRanges(exc, spec, rr, {
+        bounds: empBounds,
+        minRr: 1
+      }) : null;
+      let sl, adj;
+      if (mdr) {
+        sl = mdr.sl;
+        adj = { sl: mdr.sl, tp: mdr.tp };
+      } else {
+        const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
+        sl = anchorSl(slRaw);
+        adj = applyRrToSl(sl, rr, metrics, {});
+      }
       const slProf = build(adj.sl);
       const tpProf = build(adj.tp);
       const effRr = (adj.tp[0] + adj.tp[1]) / 2 / ((adj.sl[0] + adj.sl[1]) / 2);
@@ -1903,6 +2142,39 @@ var BSG_CORE = (() => {
         icon: p.icon,
         desc: p.desc,
         rr: parseFloat(effRr.toFixed(2)),
+        rangeSource: mdr ? "market" : "estimate",
+        // NEW: indicates source
+        sl: { ...slProf, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
+        tp: { ...tpProf, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } }
+      };
+    }
+    const OBJ_RR = { high_winrate: 1, max_payoff: null, breakeven_focused: null, low_drawdown: null, news_safe: null };
+    const OBJ_MIN_RR = { high_winrate: 0.8, max_payoff: 1.5, breakeven_focused: 1.5, low_drawdown: 1, news_safe: 1 };
+    for (const p of SLTP_OBJECTIVE_PROFILES) {
+      const spec = PERCENTILE_SPECS ? PERCENTILE_SPECS[p.key] : null;
+      const objRr = OBJ_RR[p.key] != null ? OBJ_RR[p.key] : rr > 3 ? rr : rr || 2;
+      const mdr = exc && spec && typeof computeMarketDerivedRanges === "function" ? computeMarketDerivedRanges(exc, spec, objRr, {
+        bounds: empBounds,
+        minRr: OBJ_MIN_RR[p.key] || 1
+      }) : null;
+      let adj;
+      if (mdr) {
+        adj = { sl: mdr.sl, tp: mdr.tp };
+      } else {
+        const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
+        const sl = anchorSl(slRaw);
+        adj = applyRrToSl(sl, objRr, metrics, {});
+      }
+      const slProf = build(adj.sl);
+      const tpProf = build(adj.tp);
+      const effRr = (adj.tp[0] + adj.tp[1]) / 2 / ((adj.sl[0] + adj.sl[1]) / 2);
+      profiles[p.key] = {
+        key: p.key,
+        label: p.label,
+        icon: p.icon,
+        desc: p.desc,
+        rr: parseFloat(effRr.toFixed(2)),
+        rangeSource: mdr ? "market" : "estimate",
         sl: { ...slProf, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
         tp: { ...tpProf, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } }
       };
@@ -1932,8 +2204,17 @@ var BSG_CORE = (() => {
         suggestion[regime] = recommendSltpProfile(opts.strategyKey, regime);
       }
     }
+    const marketTags = typeof detectMarketTags === "function" && metrics ? detectMarketTags(metrics) : [];
+    const trailing = typeof computeTrailingRanges === "function" ? computeTrailingRanges(exc, atrPrice, pip) : null;
     return {
       _meta: {
+        direction: opts.direction || "long",
+        rangeSource: exc ? "market" : "estimate",
+        spread: {
+          pips: atrPips > 0 ? parseFloat((opts.spreadPips || 0).toFixed(2)) : 0,
+          guard: spreadGuard(atrPips * 1.5, opts.spreadPips || 0)
+          // SL mid ≈ 1.5×ATR
+        },
         sym,
         assetType,
         tfMins,
@@ -1965,7 +2246,9 @@ var BSG_CORE = (() => {
         } : null
       },
       profiles,
-      suggestion
+      suggestion,
+      marketTags,
+      trailing
     };
   }
   var SLTP_PROFILE_ORDER = [
@@ -1977,6 +2260,16 @@ var BSG_CORE = (() => {
     "high",
     "conservative",
     "ultra_wide"
+  ];
+  var SLTP_ALL_PROFILE_KEYS = [
+    ...SLTP_PROFILE_ORDER,
+    "high_winrate",
+    "max_payoff",
+    "breakeven_focused",
+    "low_drawdown",
+    "news_safe",
+    "adaptive",
+    "structure"
   ];
   var SLTP_STRAT_BASE = {
     scalping: "tight",

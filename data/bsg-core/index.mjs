@@ -44,6 +44,11 @@ export {
   buildDynamicProfiles,
   mfeStretch,
   applyRrToSl,
+  computeEmpiricalBounds,
+  computeMarketDerivedRanges,
+  PERCENTILE_SPECS,
+  detectMarketTags,
+  computeTrailingRanges,
 } from './market.mjs';
 
 export {
@@ -63,16 +68,19 @@ export {
   SLTP_SESSION_MIN,
   sltpPipSize,
   SLTP_PROFILES,
+  SLTP_OBJECTIVE_PROFILES,
   SLTP_SQX_DEFAULTS,
   SLTP_RR_OPTIONS,
   SLTP_RR_DEFAULT,
   tfScale,
   SLTP_STRATEGY_SCALE,
+  spreadGuard,
   computeWilderAtr,
   resampleBars,
   sltpIntervalFor,
   computeSltpRanges,
   SLTP_PROFILE_ORDER,
+  SLTP_ALL_PROFILE_KEYS,
   recommendSltpProfile,
   SLTP_SENTINELS,
   computeExitAfterBarsRange,
@@ -98,10 +106,7 @@ export {
   parseDefaultParams,
 } from './xml-patcher.mjs';
 
-export {
-  validatePatchedDoc,
-  validatePatchedString,
-} from './validate.mjs';
+export { validatePatchedDoc, validatePatchedString } from './validate.mjs';
 
 export { extractZipEntry, buildZip } from './zip.mjs';
 export { sha256Hex } from './crypto.mjs';

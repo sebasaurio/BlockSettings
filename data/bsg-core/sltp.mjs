@@ -12,7 +12,7 @@
 
 import { pipSizeFor } from './symbols.mjs';
 import { tfMult, BASE_VOL } from './ranges.mjs';
-import { computeMarketMetrics, buildDynamicProfiles, applyRrToSl } from './market.mjs';
+import { computeMarketMetrics, buildDynamicProfiles, applyRrToSl, computeMarketDerivedRanges, computeEmpiricalBounds, PERCENTILE_SPECS, detectMarketTags, computeTrailingRanges } from './market.mjs';
 
 // Precio de referencia por tipo de activo, usado solo si Yahoo no reporta
 // precio (offline / cache vieja).
@@ -73,7 +73,17 @@ export const SLTP_PROFILES = [
   { key: 'ultra_wide',   label: 'Ultra-amplio',           icon: '🐢', desc: 'Rango máximo SQX (ATR hasta 5×, periodo hasta 50).', sl: { mult: [3.0, 5.0], period: [14, 50] }, tp: { mult: [6.0, 12.0], period: [14, 50] } },
 ];
 
-// Defaults que SQX trae en config.xml para los bloques de SL/TP (referencia).
+export const SLTP_OBJECTIVE_PROFILES = [
+  { key: 'high_winrate', label: 'Alta Tasa de Acierto', icon: '🎯', desc: 'SL ≈ TP (R:R ~1:1), optimizado para win rate >55%.', sl: { mult: [0.8, 1.5], period: [10, 18] }, tp: { mult: [0.8, 1.5], period: [10, 18] } },
+  { key: 'max_payoff',   label: 'Máximo Payoff',        icon: '💰', desc: 'SL moderado, TP máximo: deja correr ganadores.',    sl: { mult: [1.0, 1.8], period: [12, 20] }, tp: { mult: [3.5, 7.0], period: [12, 20] } },
+  { key: 'breakeven_focused', label: 'Foco en BE',       icon: '🔄', desc: 'SL tight + BE trigger bajo, luego deja correr TP.',  sl: { mult: [0.7, 1.2], period: [10, 16] }, tp: { mult: [2.5, 5.0], period: [10, 16] } },
+  { key: 'low_drawdown',      label: 'Bajo Drawdown',     icon: '📉', desc: 'SL ajustado para minimizar drawdown del equity.',   sl: { mult: [0.5, 1.0], period: [8, 14] },  tp: { mult: [1.2, 2.5], period: [8, 14] } },
+  { key: 'news_safe',         label: 'Resistente a News', icon: '📰', desc: 'SL amplio para resistir spikes de noticias.',       sl: { mult: [2.0, 3.5], period: [14, 28] }, tp: { mult: [3.0, 6.0], period: [14, 28] } },
+];
+
+// @deprecated — Los rangos ahora se derivan del mercado (MFE/MAE). Esta
+// constante se mantiene para compatibilidad de tests/UI existentes pero
+// NO debe usarse como referencia para cálculos nuevos.
 export const SLTP_SQX_DEFAULTS = {
   fixedPips: { min: 5, max: 500, step: 5 },
   atrMult:   { min: 1, max: 5, step: 0.1 },
@@ -106,6 +116,21 @@ export function tfScale(tfMins) {
 // Escala del ancho del SL según el modo de estrategia.
 export const STRATEGY_SCALE = { scalping: 0.75, day: 1.00, swing: 1.25, position: 1.50 };
 export const SLTP_STRATEGY_SCALE = STRATEGY_SCALE;
+
+// ── Spread guard: viabilidad del SL respecto al spread ────────────────────
+// Verifica que el SL no sea tan tight que el spread consuma un % excesivo.
+// spreadPips = spread del símbolo en pips; slPips = SL medio del perfil en pips.
+export function spreadGuard(slPips, spreadPips) {
+  if (!(spreadPips > 0) || !(slPips > 0)) return { viable: true, warning: false, blocked: false, ratio: 0, minViableSl: 0 };
+  const ratio = parseFloat((spreadPips / slPips).toFixed(3));
+  return {
+    viable: ratio < 0.20,
+    warning: ratio >= 0.15 && ratio < 0.30,
+    blocked: ratio >= 0.30,
+    ratio,
+    minViableSl: parseFloat((spreadPips * 5).toFixed(2)),
+  };
+}
 
 function sltpNiceStep(v) {
   if (v <= 1) return 0.25;
@@ -223,8 +248,12 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
   const exitBarsRng = computeExitAfterBarsRange(tfMins);
   const horizon = Math.max(4, Math.round((exitBarsRng.min + exitBarsRng.max) / 2));
   const metrics = Array.isArray(opts.bars) && opts.bars.length >= 60
-    ? computeMarketMetrics(opts.bars, realAtr > 0 ? realAtr : atrPrice, { horizon })
+    ? computeMarketMetrics(opts.bars, realAtr > 0 ? realAtr : atrPrice, { horizon, direction: opts.direction || 'long' })
     : null;
+
+  // ── Excursiones expandidas para rangos market-driven ──────────────────
+  const exc = metrics && metrics.excursions ? metrics.excursions : null;
+  const empBounds = exc ? computeEmpiricalBounds(exc) : null;
 
   // Escala del ancho del SL: tightness base (M15/day) × TF × estrategia × vol.
   const ts = tfScale(tfMins);
@@ -262,15 +291,62 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
 
   const profiles = {};
   for (const p of SLTP_PROFILES) {
-    const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
-    const sl = anchorSl(slRaw);
-    const adj = applyRrToSl(sl, rr, metrics, {});
+    // Market-derived: usar percentiles MFE/MAE si hay datos
+    const spec = PERCENTILE_SPECS ? PERCENTILE_SPECS[p.key] : null;
+    const mdr = (exc && spec && typeof computeMarketDerivedRanges === 'function') ? computeMarketDerivedRanges(exc, spec, rr, {
+      bounds: empBounds,
+      minRr: 1.0,
+    }) : null;
+
+    let sl, adj;
+    if (mdr) {
+      // Market-driven: SL/TP vienen de la distribución empírica
+      sl = mdr.sl;
+      adj = { sl: mdr.sl, tp: mdr.tp };
+    } else {
+      // Fallback: multiplicadores estáticos + marketMult (comportamiento original)
+      const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
+      sl = anchorSl(slRaw);
+      adj = applyRrToSl(sl, rr, metrics, {});
+    }
     const slProf = build(adj.sl);
     const tpProf = build(adj.tp);
     const effRr = ((adj.tp[0] + adj.tp[1]) / 2) / ((adj.sl[0] + adj.sl[1]) / 2);
     profiles[p.key] = {
       key: p.key, label: p.label, icon: p.icon, desc: p.desc,
       rr: parseFloat(effRr.toFixed(2)),
+      rangeSource: mdr ? 'market' : 'estimate',  // NEW: indicates source
+      sl: { ...slProf, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
+      tp: { ...tpProf, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
+    };
+  }
+
+  // Perfiles de objetivo (high_winrate, max_payoff)
+  const OBJ_RR = { high_winrate: 1.0, max_payoff: null, breakeven_focused: null, low_drawdown: null, news_safe: null };
+  const OBJ_MIN_RR = { high_winrate: 0.8, max_payoff: 1.5, breakeven_focused: 1.5, low_drawdown: 1.0, news_safe: 1.0 };
+  for (const p of SLTP_OBJECTIVE_PROFILES) {
+    const spec = PERCENTILE_SPECS ? PERCENTILE_SPECS[p.key] : null;
+    const objRr = OBJ_RR[p.key] != null ? OBJ_RR[p.key] : (rr > 3 ? rr : rr || 2.0);
+    const mdr = (exc && spec && typeof computeMarketDerivedRanges === 'function') ? computeMarketDerivedRanges(exc, spec, objRr, {
+      bounds: empBounds,
+      minRr: OBJ_MIN_RR[p.key] || 1.0,
+    }) : null;
+
+    let adj;
+    if (mdr) {
+      adj = { sl: mdr.sl, tp: mdr.tp };
+    } else {
+      const slRaw = [p.sl.mult[0] * marketMult, p.sl.mult[1] * marketMult];
+      const sl = anchorSl(slRaw);
+      adj = applyRrToSl(sl, objRr, metrics, {});
+    }
+    const slProf = build(adj.sl);
+    const tpProf = build(adj.tp);
+    const effRr = ((adj.tp[0] + adj.tp[1]) / 2) / ((adj.sl[0] + adj.sl[1]) / 2);
+    profiles[p.key] = {
+      key: p.key, label: p.label, icon: p.icon, desc: p.desc,
+      rr: parseFloat(effRr.toFixed(2)),
+      rangeSource: mdr ? 'market' : 'estimate',
       sl: { ...slProf, period: scalePeriod(p.sl.period), periodBase: { min: p.sl.period[0], max: p.sl.period[1], step: 1 } },
       tp: { ...tpProf, period: scalePeriod(p.tp.period), periodBase: { min: p.tp.period[0], max: p.tp.period[1], step: 1 } },
     };
@@ -303,8 +379,22 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
     }
   }
 
+  // Tags de mercado auto-detectados
+  const marketTags = (typeof detectMarketTags === 'function' && metrics)
+    ? detectMarketTags(metrics) : [];
+
+  // Rangos de trailing stop sugeridos
+  const trailing = (typeof computeTrailingRanges === 'function')
+    ? computeTrailingRanges(exc, atrPrice, pip) : null;
+
   return {
     _meta: {
+      direction: opts.direction || 'long',
+      rangeSource: exc ? 'market' : 'estimate',
+      spread: {
+        pips: atrPips > 0 ? parseFloat((opts.spreadPips || 0).toFixed(2)) : 0,
+        guard: spreadGuard(atrPips * 1.5, opts.spreadPips || 0),  // SL mid ≈ 1.5×ATR
+      },
       sym, assetType, tfMins, strategyMult, effMult, rr,
       sigma: parseFloat(sigma.toFixed(6)),
       price, useRefPrice, pip, unit, session,
@@ -328,6 +418,8 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
     },
     profiles,
     suggestion,
+    marketTags,
+    trailing,
   };
 }
 
@@ -337,6 +429,9 @@ export function computeSltpRanges(tfMins, assetType, dailyVol = 0, strategyMult 
 export const SLTP_PROFILE_ORDER = [
   'ultra_tight', 'aggressive', 'tight', 'medium',
   'recommended', 'high', 'conservative', 'ultra_wide',
+];
+export const SLTP_ALL_PROFILE_KEYS = [
+  ...SLTP_PROFILE_ORDER, 'high_winrate', 'max_payoff', 'breakeven_focused', 'low_drawdown', 'news_safe', 'adaptive', 'structure',
 ];
 
 // Base por modo de estrategia (strategyKey de STRATEGY_MODES).

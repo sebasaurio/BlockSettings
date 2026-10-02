@@ -136,10 +136,11 @@ export function computeSwingRange(bars, atr, lookback = 20) {
 //     que invertiría el R:R).
 // Devuelve { samples, mfeP45, mfeP65, maeP30, maeP50 } en múltiplos de ATR,
 // o null si no hay ≥100 muestras válidas.
-export function computeExcursions(bars, horizon = 12) {
+export function computeExcursions(bars, horizon = 12, direction = 'long') {
   if (!Array.isArray(bars) || bars.length < 114 + horizon) return null;
   const atrs = atrSeries(bars, 14);
-  const mfe = [], mae = [];
+  const mfeLong = [], maeLong = [];
+  const mfeShort = [], maeShort = [];
   for (let i = 14; i + horizon < bars.length; i++) {
     const a = atrs[i - 14];
     if (!(a > 0)) continue;
@@ -148,17 +149,43 @@ export function computeExcursions(bars, horizon = 12) {
       if (bars[j].h > hi) hi = bars[j].h;
       if (bars[j].l < lo) lo = bars[j].l;
     }
-    mfe.push((hi - bars[i].c) / a);
-    mae.push((bars[i].c - lo) / a);
+    const c = bars[i].c;
+    if (direction === 'long' || direction === 'both') {
+      mfeLong.push((hi - c) / a);
+      maeLong.push((c - lo) / a);
+    }
+    if (direction === 'short' || direction === 'both') {
+      mfeShort.push((c - lo) / a);
+      maeShort.push((hi - c) / a);
+    }
+  }
+  let mfe, mae;
+  if (direction === 'long') {
+    mfe = mfeLong; mae = maeLong;
+  } else if (direction === 'short') {
+    mfe = mfeShort; mae = maeShort;
+  } else {
+    mfe = [...mfeLong, ...mfeShort];
+    mae = [...maeLong, ...maeShort];
   }
   if (mfe.length < 100) return null;
   const qs = (arr, ps) => {
     const s = [...arr].sort((a, b) => a - b);
     return ps.map((p) => s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))]);
   };
+  const pList = [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95];
+  const mfeQs = qs(mfe, pList);
+  const maeQs = qs(mae, pList);
+  const mfeObj = {};
+  const maeObj = {};
+  pList.forEach((p, idx) => {
+    const k = `p${Math.round(p * 100)}`;
+    mfeObj[k] = mfeQs[idx];
+    maeObj[k] = maeQs[idx];
+  });
   const [mfeP45, mfeP65] = qs(mfe, [0.45, 0.65]);
   const [maeP30, maeP50] = qs(mae, [0.30, 0.50]);
-  return { samples: mfe.length, mfeP45, mfeP65, maeP30, maeP50 };
+  return { samples: mfe.length, direction, mfe: mfeObj, mae: maeObj, mfeP45, mfeP65, maeP30, maeP50 };
 }
 
 // volChange: ratio del ATR medio de las últimas 10 lecturas vs las 10 previas
@@ -192,7 +219,7 @@ export function computeMarketMetrics(bars, atr = 0, opts = {}) {
   const adx = computeAdx(bars, 14);
   const bb = computeBbWidthPct(bars, 20, 2);
   const swing = computeSwingRange(bars, effAtr, 20);
-  const exc = computeExcursions(bars, opts.horizon || 12);
+  const exc = computeExcursions(bars, opts.horizon || 12, opts.direction || 'long');
   const trend = adx
     ? { strength: adx.adx, dir: adx.diPlus >= adx.diMinus ? 'up' : 'down', diPlus: adx.diPlus, diMinus: adx.diMinus }
     : null;
@@ -209,6 +236,7 @@ export function computeMarketMetrics(bars, atr = 0, opts = {}) {
     maeP30: exc ? exc.maeP30 : null,
     maeP50: exc ? exc.maeP50 : null,
     mfeSamples: exc ? exc.samples : 0,
+    excursions: exc || null,
     squeeze: bb ? bb.pct < 0.25 : false,
     hasData: Boolean(adx || bb || vol),
   };
@@ -249,12 +277,14 @@ export function applyRrToSl(sl, rr, metrics, opts = {}) {
       if (tpHi < tpLo) tpLo = tpHi / 1.25;
     }
   }
-  slLo = clamp(r2(slLo), 0.3, 4.5);
-  slHi = clamp(r2(slHi), slLo + 0.05, 4.5);
-  if (slHi <= slLo) slHi = r2(Math.min(4.5, slLo * 1.25));
-  tpLo = clamp(r2(tpLo), 0.5, 12);
-  tpHi = clamp(r2(tpHi), tpLo + 0.05, 12);
-  if (tpHi <= tpLo) tpHi = r2(Math.min(12, tpLo * 1.25));
+  const slBounds = opts.slBounds || [0.3, 4.5];
+  const tpBounds = opts.tpBounds || [0.5, 12];
+  slLo = clamp(r2(slLo), slBounds[0], slBounds[1]);
+  slHi = clamp(r2(slHi), slLo + 0.05, slBounds[1]);
+  if (slHi <= slLo) slHi = r2(Math.min(slBounds[1], slLo * 1.25));
+  tpLo = clamp(r2(tpLo), tpBounds[0], tpBounds[1]);
+  tpHi = clamp(r2(tpHi), tpLo + 0.05, tpBounds[1]);
+  if (tpHi <= tpLo) tpHi = r2(Math.min(tpBounds[1], tpLo * 1.25));
   return { sl: [slLo, slHi], tp: [tpLo, tpHi] };
 }
 
@@ -362,4 +392,199 @@ export function buildDynamicProfiles(metrics, tfMins, strategyKey, rr = 2.0) {
     const meta = SLTP_DYNAMIC_PROFILES.find((p) => p.key === d.key) || {};
     return { ...meta, ...d };
   });
+}
+
+// computeEmpiricalBounds: límites empíricos para clamp de SL y TP
+export function computeEmpiricalBounds(exc) {
+  if (!exc || !exc.mae || !exc.mfe) return { sl: [0.3, 4.5], tp: [0.5, 12] };
+  return {
+    sl: [clamp(r2(exc.mae.p10 * 0.8), 0.1, 2.0), clamp(r2(exc.mae.p95 * 1.2), 1.0, 8.0)],
+    tp: [clamp(r2(exc.mfe.p10 * 0.8), 0.2, 3.0), clamp(r2(exc.mfe.p95 * 1.2), 2.0, 20.0)],
+  };
+}
+
+// computeMarketDerivedRanges: deriva rangos de SL/TP basados en percentiles de excursión
+export function computeMarketDerivedRanges(exc, percentileSpec, rr = 2.0, opts = {}) {
+  if (!exc || !exc.mae || !exc.mfe) return null;
+  const slSpec = percentileSpec.sl;
+  const tpSpec = percentileSpec.tp;
+  const slLo = exc.mae[slSpec.lo || slSpec[0]];
+  const slHi = exc.mae[slSpec.hi || slSpec[1]];
+  let tpLo, tpHi;
+  if (tpSpec) {
+    tpLo = exc.mfe[tpSpec.lo || tpSpec[0]];
+    tpHi = exc.mfe[tpSpec.hi || tpSpec[1]];
+  } else {
+    // derive from SL × rr
+    tpLo = slLo * rr;
+    tpHi = slHi * rr;
+  }
+  // Ensure minimum R:R
+  const minRr = opts.minRr || 1.0;
+  if (tpLo / slHi < minRr) {
+    tpLo = slHi * minRr;
+  }
+  const bounds = opts.bounds || computeEmpiricalBounds(exc);
+  return {
+    sl: [clamp(r2(slLo), bounds.sl[0], bounds.sl[1]), clamp(r2(slHi), bounds.sl[0], bounds.sl[1])],
+    tp: [clamp(r2(tpLo), bounds.tp[0], bounds.tp[1]), clamp(r2(tpHi), bounds.tp[0], bounds.tp[1])],
+    source: 'market',
+    rr: r2(((tpLo + tpHi) / 2) / ((slLo + slHi) / 2)),
+  };
+}
+
+export const PERCENTILE_SPECS = {
+  ultra_tight:  { sl: ['p10', 'p20'], tp: ['p20', 'p40'] },
+  aggressive:   { sl: ['p20', 'p35'], tp: ['p45', 'p70'] },
+  tight:        { sl: ['p25', 'p40'], tp: ['p40', 'p60'] },
+  medium:       { sl: ['p30', 'p45'], tp: ['p45', 'p65'] },
+  recommended:  { sl: ['p30', 'p50'], tp: ['p45', 'p65'] },
+  high:         { sl: ['p40', 'p60'], tp: ['p55', 'p75'] },
+  conservative: { sl: ['p50', 'p75'], tp: ['p60', 'p80'] },
+  ultra_wide:   { sl: ['p65', 'p85'], tp: ['p70', 'p90'] },
+  high_winrate: { sl: ['p40', 'p55'], tp: ['p35', 'p50'] },
+  max_payoff:   { sl: ['p30', 'p45'], tp: ['p80', 'p95'] },
+  breakeven_focused: { sl: ['p20', 'p35'], tp: ['p55', 'p80'] },
+  low_drawdown:      { sl: ['p15', 'p30'], tp: ['p35', 'p55'] },
+  news_safe:         { sl: ['p65', 'p85'], tp: ['p55', 'p75'] },
+};
+
+// ── Tags de mercado auto-detectados ───────────────────────────────────────
+// Analizan las métricas del símbolo/TF y producen tags contextuales que
+// informan al usuario y ajustan la interpretación de los perfiles.
+export function detectMarketTags(metrics) {
+  if (!metrics || !metrics.hasData) return [];
+  const tags = [];
+  // Tendencia fuerte: ADX > 25 con DI+/DI- divergentes
+  if (metrics.adx != null && metrics.adx > 25) {
+    const dir = metrics.trend ? metrics.trend.dir : 'up';
+    tags.push({
+      key: 'trending', label: `Tendencia ${dir === 'up' ? 'alcista' : 'bajista'}`,
+      icon: dir === 'up' ? '📈' : '📉',
+      effect: 'TP +1 banda de percentiles, periodo ATR más corto',
+      adx: metrics.adx, dir,
+    });
+  }
+  // Rango / lateralización: ADX < 20 con squeeze de BB
+  if (metrics.adx != null && metrics.adx < 20 && metrics.squeeze) {
+    tags.push({
+      key: 'ranging', label: 'Lateral (squeeze)',
+      icon: '↔️',
+      effect: 'SL -10%, TP -15%, reducir holding period',
+    });
+  }
+  // Volatilidad alta
+  if (metrics.volPct != null && metrics.volPct > 0.75) {
+    tags.push({
+      key: 'volatile', label: 'Volatilidad alta',
+      icon: '⚡',
+      effect: 'SL +10%, periodo ATR más corto, horizonte de excursión reducido',
+      volPct: metrics.volPct,
+    });
+  }
+  // Volatilidad baja / calmado
+  if (metrics.volPct != null && metrics.volPct < 0.25) {
+    tags.push({
+      key: 'calm', label: 'Mercado calmado',
+      icon: '😴',
+      effect: 'SL -10%, periodo ATR más largo, reducir ruido',
+      volPct: metrics.volPct,
+    });
+  }
+  // Volatilidad en transición (subiendo rápido)
+  if (metrics.volChange != null && metrics.volChange > 1.3) {
+    tags.push({
+      key: 'vol_rising', label: 'Vol. en expansión',
+      icon: '🔺',
+      effect: 'Periodo ATR corto, reacción rápida al nuevo régimen',
+      volChange: metrics.volChange,
+    });
+  }
+  // Squeeze de Bollinger (sin overlap con ranging)
+  if (metrics.squeeze && !(metrics.adx != null && metrics.adx < 20)) {
+    tags.push({
+      key: 'squeeze', label: 'Squeeze (contracción)',
+      icon: '🔄',
+      effect: 'SL más ancho (breakout inminente), TP amplio',
+    });
+  }
+  // MFE/MAE disponible — data quality indicator
+  if (metrics.mfeSamples > 0) {
+    tags.push({
+      key: 'mfe_available', label: `MFE/MAE (${metrics.mfeSamples} muestras)`,
+      icon: '📊',
+      effect: 'Rangos market-derived activados',
+      samples: metrics.mfeSamples,
+    });
+  }
+  return tags;
+}
+
+// ── Rangos sugeridos de Trailing Stop (derivados de MFE/MAE) ─────────────
+// Genera rangos para: trailing distance, trailing activation y move-SL-to-BE
+// trigger. Todos en múltiplos de ATR (×ATR), con conversión a pips.
+// exc = excursiones expandidas de computeExcursions, atrPrice = ATR en precio,
+// pip = tamaño de pip del símbolo.
+export function computeTrailingRanges(exc, atrPrice = 0, pip = 1) {
+  const r2 = (v) => parseFloat(v.toFixed(2));
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // Defaults si no hay datos
+  const defaults = {
+    trailingDistance: { mult: { min: 0.5, max: 1.5, step: 0.1 }, pips: null },
+    trailingActivation: { mult: { min: 1.0, max: 2.5, step: 0.1 }, pips: null },
+    sl2beTrigger: { mult: { min: 0.3, max: 0.8, step: 0.1 }, pips: null },
+    source: 'fallback',
+  };
+
+  if (!exc || !exc.mae || !exc.mfe) {
+    if (atrPrice > 0 && pip > 0) {
+      for (const k of ['trailingDistance', 'trailingActivation', 'sl2beTrigger']) {
+        const m = defaults[k].mult;
+        defaults[k].pips = {
+          min: Math.max(1, Math.round(m.min * atrPrice / pip)),
+          max: Math.max(2, Math.round(m.max * atrPrice / pip)),
+          step: Math.max(1, Math.round(0.1 * atrPrice / pip)) || 1,
+        };
+      }
+    }
+    return defaults;
+  }
+
+  // Market-derived: trailing distance entre el ruido (MAE) y el SL
+  const trailDistLo = clamp(r2(exc.mae.p30), 0.3, 3.0);  // No más tight que el ruido
+  const trailDistHi = clamp(r2(exc.mae.p50), trailDistLo + 0.1, 4.0);
+
+  // Trailing activation: cuánto profit mínimo antes de activar
+  const trailActLo = clamp(r2(exc.mfe.p25), 0.5, 3.0);
+  const trailActHi = clamp(r2(exc.mfe.p45), trailActLo + 0.1, 5.0);
+
+  // Move SL to BE trigger: activar cuando el MFE supera este nivel
+  const beLo = clamp(r2(exc.mfe.p15), 0.2, 2.0);
+  const beHi = clamp(r2(exc.mfe.p30), beLo + 0.05, 3.0);
+
+  const toPips = (lo, hi) => {
+    if (!(atrPrice > 0) || !(pip > 0)) return null;
+    return {
+      min: Math.max(1, Math.round(lo * atrPrice / pip)),
+      max: Math.max(2, Math.round(hi * atrPrice / pip)),
+      step: Math.max(1, Math.round(0.1 * atrPrice / pip)) || 1,
+    };
+  };
+
+  return {
+    trailingDistance: {
+      mult: { min: trailDistLo, max: trailDistHi, step: 0.1 },
+      pips: toPips(trailDistLo, trailDistHi),
+    },
+    trailingActivation: {
+      mult: { min: trailActLo, max: trailActHi, step: 0.1 },
+      pips: toPips(trailActLo, trailActHi),
+    },
+    sl2beTrigger: {
+      mult: { min: beLo, max: beHi, step: 0.1 },
+      pips: toPips(beLo, beHi),
+    },
+    source: 'market',
+  };
 }
