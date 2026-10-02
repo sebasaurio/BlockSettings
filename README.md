@@ -13,6 +13,7 @@ un `.sqb` parcheado listo para importarlo en SQX.
 | `extracted/config.xml` | XML original extraído del zip (referencia, 21k líneas, 546 bloques). |
 | `extracted/USDJPY_M15_patched.xml` | Ejemplo de salida parcheada (USDJPY M15). |
 | `docs/RANGOS_CALIBRACION.md` | Referencia de fórmulas: power-law, tfMult, volMult, VWAP, steps y constrainers. |
+| `docs/RANGOS_VALIDACION_IIS_OOS.md` | Partición cuantitativa de validación y testeo: IIS vs OOS adaptativo (TF, activo, dirección, filosofía). |
 | `docs/INDICATORS.md` | Schema de la tabla declarativa `INDICATORS` (qué bloque parchea qué parámetro). |
 | `api/` | **Bundles autocontenidos** de las Vercel Functions (generados, ver sección "API HTTP"). |
 | `src/` | Código fuente de las Vercel Functions (`src/api/` + `src/lib/`, no se despliega). |

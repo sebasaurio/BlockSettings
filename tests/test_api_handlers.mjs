@@ -16,7 +16,7 @@ const REPO_ROOT = resolve(__dirname, '..');
 
 import * as core from '../data/bsg-core.mjs';
 import * as lib  from './lib_bsg.mjs';
-import { runCalibration, assembleSqb } from '../api/lib/pipeline.mjs';
+import { runCalibration, assembleSqb } from '../src/lib/pipeline.mjs';
 
 // ── Mock fetch so loadTemplateSqb() resolves from disk in Node ────────────
 const templateBytes = new Uint8Array(readFileSync(resolve(REPO_ROOT, 'BlockSettings.zip')));

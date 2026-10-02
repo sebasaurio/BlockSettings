@@ -250,6 +250,8 @@ BlockSettings/
 │   │   ├── crypto.mjs            #     sha256Hex (Web Crypto)
 │   │   ├── input.mjs             #     parseCalibrateInput, validateCalibrateInput
 │   │   ├── vol-regime.mjs        #     computeVolRegime
+│   │   ├── validation.mjs        #     computeValidationRanges (IIS & OOS adaptativos),
+│   │   │                         #     buildOutOfSampleXml, specs y matrices multi-dimensionales
 │   │   └── sqb.mjs               #     buildSqb (ensamblado ZIP final)
 │   │
 │   ├── bsg-core.mjs              #   🔗 Shim de compat: export * del barrel

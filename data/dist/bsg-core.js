@@ -24,6 +24,7 @@ var BSG_CORE = (() => {
   // data/bsg-core/index.mjs
   var index_exports = {};
   __export(index_exports, {
+    ASSET_ARCHETYPE_SPECS: () => ASSET_ARCHETYPE_SPECS,
     BASE_VMUL: () => BASE_VMUL,
     BASE_VOL: () => BASE_VOL,
     BLOCK_CATALOG: () => BLOCK_CATALOG,
@@ -35,6 +36,7 @@ var BSG_CORE = (() => {
     INDICATORS: () => INDICATORS,
     IND_NAME: () => IND_NAME,
     KITS: () => KITS,
+    OBJECTIVE_VALIDATION_SPECS: () => OBJECTIVE_VALIDATION_SPECS,
     PERCENTILE_SPECS: () => PERCENTILE_SPECS,
     PIP_SIZES: () => PIP_SIZES,
     REF_PRICE: () => REF_PRICE,
@@ -51,8 +53,10 @@ var BSG_CORE = (() => {
     SLTP_SQX_DEFAULTS: () => SLTP_SQX_DEFAULTS,
     SLTP_STRATEGY_SCALE: () => SLTP_STRATEGY_SCALE,
     STRATEGY_MODES: () => STRATEGY_MODES,
+    STRATEGY_MODE_VALIDATION_SPECS: () => STRATEGY_MODE_VALIDATION_SPECS,
     SYMBOL_LIST: () => SYMBOL_LIST,
     TF_OPTIONS: () => TF_OPTIONS,
+    TIMEFRAME_VALIDATION_SPECS: () => TIMEFRAME_VALIDATION_SPECS,
     TYPE_NAMES: () => TYPE_NAMES,
     analyzeSltpFromBlocks: () => analyzeSltpFromBlocks,
     applyConstrainers: () => applyConstrainers,
@@ -63,6 +67,7 @@ var BSG_CORE = (() => {
     blockDirection: () => blockDirection,
     buildAdaptiveProfile: () => buildAdaptiveProfile,
     buildDynamicProfiles: () => buildDynamicProfiles,
+    buildOutOfSampleXml: () => buildOutOfSampleXml,
     buildPatchList: () => buildPatchList,
     buildSqb: () => buildSqb,
     buildStructureProfile: () => buildStructureProfile,
@@ -79,6 +84,7 @@ var BSG_CORE = (() => {
     computeSltpRanges: () => computeSltpRanges,
     computeSwingRange: () => computeSwingRange,
     computeTrailingRanges: () => computeTrailingRanges,
+    computeValidationRanges: () => computeValidationRanges,
     computeVolPct: () => computeVolPct,
     computeVolRegime: () => computeVolRegime,
     computeWilderAtr: () => computeWilderAtr,
@@ -88,12 +94,15 @@ var BSG_CORE = (() => {
     extractZipEntry: () => extractZipEntry,
     filterPatchesByDirection: () => filterPatchesByDirection,
     fmtDefVal: () => fmtDefVal,
+    formatSqxDate: () => formatSqxDate,
     mfeStretch: () => mfeStretch,
     niceStep: () => niceStep,
     normalizeRanges: () => normalizeRanges,
+    normalizeTimeframeKey: () => normalizeTimeframeKey,
     parseCalibrateInput: () => parseCalibrateInput,
     parseDefaultParams: () => parseDefaultParams,
     parseSltpBlockValues: () => parseSltpBlockValues,
+    parseSqxDate: () => parseSqxDate,
     pipSizeFor: () => pipSizeFor,
     recommendSltpProfile: () => recommendSltpProfile,
     resampleBars: () => resampleBars,
@@ -3079,6 +3088,493 @@ var BSG_CORE = (() => {
     const entries = includeOriginalBackup && backupEntry ? [mainEntry, backupEntry] : [mainEntry];
     const zipBytes = await buildZip(entries);
     return { zipBytes, filename: outFilename, patches, ranges };
+  }
+
+  // data/bsg-core/validation.mjs
+  var TIMEFRAME_VALIDATION_SPECS = {
+    M1: {
+      mins: 1,
+      name: "1 Minuto (M1)",
+      idealSpanMonths: 10,
+      minSpanMonths: 6,
+      maxSpanMonths: 14,
+      oosRatio: 0.25,
+      barsPerDay: 1440,
+      expectedTradesPerYear: 900,
+      minTradesRecommended: 450,
+      stagnationMaxDays: 60,
+      recommendedSqxPrecision: "Tick",
+      evoInSampleRatio: 60,
+      wfmRuns: 8,
+      wfmOosPct: 20,
+      decayHorizonMonths: 3,
+      tfRationale: "M1 genera 1,440 barras/d\xEDa (~350,000/a\xF1o en 24h). Un historial mayor a 12 meses genera colapso computacional y sobreajuste a microestructuras y spreads antiguos ya extintos."
+    },
+    M5: {
+      mins: 5,
+      name: "5 Minutos (M5)",
+      idealSpanMonths: 20,
+      minSpanMonths: 14,
+      maxSpanMonths: 28,
+      oosRatio: 0.22,
+      barsPerDay: 288,
+      expectedTradesPerYear: 450,
+      minTradesRecommended: 350,
+      stagnationMaxDays: 120,
+      recommendedSqxPrecision: "1 Minute",
+      evoInSampleRatio: 55,
+      wfmRuns: 10,
+      wfmOosPct: 22,
+      decayHorizonMonths: 4.5,
+      tfRationale: "M5 genera 288 barras/d\xEDa (~72,000/a\xF1o). 18-24 meses proporcionan m\xE1s de 500 trades con spreads modernos sin ruido pre-r\xE9gimen."
+    },
+    M15: {
+      mins: 15,
+      name: "15 Minutos (M15)",
+      idealSpanMonths: 42,
+      // ~3.5 años
+      minSpanMonths: 30,
+      maxSpanMonths: 54,
+      oosRatio: 0.2,
+      barsPerDay: 96,
+      expectedTradesPerYear: 280,
+      minTradesRecommended: 250,
+      stagnationMaxDays: 150,
+      recommendedSqxPrecision: "1 Minute",
+      evoInSampleRatio: 50,
+      wfmRuns: 10,
+      wfmOosPct: 25,
+      decayHorizonMonths: 7,
+      tfRationale: "M15 genera 96 barras/d\xEDa (~24,000/a\xF1o). Un rango IIS de 2.5 a 3.5 a\xF1os proporciona ~80,000 barras y cientos de operaciones, capturando reg\xEDmenes recientes sin arrastrar condiciones macro obsoletas."
+    },
+    M30: {
+      mins: 30,
+      name: "30 Minutos (M30)",
+      idealSpanMonths: 54,
+      // ~4.5 años
+      minSpanMonths: 36,
+      maxSpanMonths: 66,
+      oosRatio: 0.22,
+      barsPerDay: 48,
+      expectedTradesPerYear: 200,
+      minTradesRecommended: 200,
+      stagnationMaxDays: 200,
+      recommendedSqxPrecision: "1 Minute",
+      evoInSampleRatio: 50,
+      wfmRuns: 10,
+      wfmOosPct: 25,
+      decayHorizonMonths: 9,
+      tfRationale: "M30 equilibra frecuencia y robustez. Requiere 4-5 a\xF1os para asegurar significancia estad\xEDstica en m\xFAltiples ciclos estacionales."
+    },
+    H1: {
+      mins: 60,
+      name: "1 Hora (H1)",
+      idealSpanMonths: 76,
+      // ~6.3 años (ej: 2020.01 a 2026.09)
+      minSpanMonths: 48,
+      maxSpanMonths: 96,
+      oosRatio: 0.22,
+      barsPerDay: 24,
+      expectedTradesPerYear: 110,
+      minTradesRecommended: 130,
+      stagnationMaxDays: 365,
+      recommendedSqxPrecision: "1 Minute",
+      evoInSampleRatio: 50,
+      wfmRuns: 12,
+      wfmOosPct: 25,
+      decayHorizonMonths: 14,
+      tfRationale: "H1 es la temporalidad t\xE1ctica de referencia en SQX. Requiere 5-7 a\xF1os para acumular 300+ trades y atravesar contracciones, shocks de volatilidad y expansiones tendenciales."
+    },
+    H4: {
+      mins: 240,
+      name: "4 Horas (H4)",
+      idealSpanMonths: 108,
+      // ~9 años
+      minSpanMonths: 72,
+      maxSpanMonths: 144,
+      oosRatio: 0.25,
+      barsPerDay: 6,
+      expectedTradesPerYear: 40,
+      minTradesRecommended: 50,
+      stagnationMaxDays: 600,
+      recommendedSqxPrecision: "H1",
+      evoInSampleRatio: 65,
+      wfmRuns: 8,
+      wfmOosPct: 30,
+      decayHorizonMonths: 24,
+      tfRationale: "H4 genera solo 6 barras/d\xEDa (~1,500/a\xF1o). Para evitar muestras espurias con <50 trades, necesita al menos 8-10 a\xF1os de historial."
+    },
+    D1: {
+      mins: 1440,
+      name: "Diario (D1)",
+      idealSpanMonths: 144,
+      // 12 años
+      minSpanMonths: 96,
+      maxSpanMonths: 216,
+      oosRatio: 0.25,
+      barsPerDay: 1,
+      expectedTradesPerYear: 18,
+      minTradesRecommended: 25,
+      stagnationMaxDays: 900,
+      recommendedSqxPrecision: "D1",
+      evoInSampleRatio: 75,
+      wfmRuns: 6,
+      wfmOosPct: 30,
+      decayHorizonMonths: 36,
+      tfRationale: "D1 es trading posicional macro. Con ~250 barras/a\xF1o, un periodo menor a 10 a\xF1os produce submuestreo severo e invalida los tests de Monte Carlo."
+    },
+    W1: {
+      mins: 10080,
+      name: "Semanal (W1)",
+      idealSpanMonths: 216,
+      // 18 años
+      minSpanMonths: 144,
+      maxSpanMonths: 300,
+      oosRatio: 0.25,
+      barsPerDay: 0.14,
+      expectedTradesPerYear: 6,
+      minTradesRecommended: 15,
+      stagnationMaxDays: 1200,
+      recommendedSqxPrecision: "D1",
+      evoInSampleRatio: 80,
+      wfmRuns: 4,
+      wfmOosPct: 33,
+      decayHorizonMonths: 48,
+      tfRationale: "W1 opera sobre megatendencias multianuales. Requiere series completas de 15-20+ a\xF1os para cruzar m\xFAltiples ciclos econ\xF3micos mundiales."
+    }
+  };
+  var ASSET_ARCHETYPE_SPECS = {
+    index: {
+      spanMultiplier: 1,
+      minOosMonthsFloor: 6,
+      cycleDescription: "Deriva secular alcista (Equity Risk Premium) + shocks inflacionarios/tasas.",
+      regimeRequirement: "IIS debe abarcar al menos un mercado bajista relevante (ej. 2022 en Nasdaq/S&P) para forzar robustez en Drawdown.",
+      oosFocus: "El OOS debe testear el r\xE9gimen maduro reciente con tasas altas y rotaci\xF3n sectorial."
+    },
+    crypto: {
+      spanMultiplier: 1.15,
+      minOosMonthsFloor: 8,
+      cycleDescription: "Ciclo cuatrienal de Halving (Bull explosivo \u2192 Criptoinvierno -80% \u2192 Acumulaci\xF3n \u2192 Expansi\xF3n).",
+      regimeRequirement: "Para timeframes H1+, el IIS debe contemplar idealmente las 4 fases del ciclo halving (~48 meses) para no sobreajustar a euforia alcista.",
+      oosFocus: "OOS eval\xFAa el cruce entre fases de transici\xF3n o consolidaci\xF3n post-halving."
+    },
+    commodity: {
+      spanMultiplier: 1.05,
+      minOosMonthsFloor: 6,
+      cycleDescription: "Sensibilidad geopol\xEDtica, estacionalidad f\xEDsica y shocks de oferta/inflaci\xF3n.",
+      regimeRequirement: "Equilibrio sim\xE9trico: oros y petr\xF3leos sufren largos valles de compresi\xF3n seguidos de expansiones parab\xF3licas por tensi\xF3n global.",
+      oosFocus: "OOS comprueba adaptabilidad ante cambios abruptos en la curva de forward/carry."
+    },
+    forex_major: {
+      spanMultiplier: 0.95,
+      minOosMonthsFloor: 5,
+      cycleDescription: "Reversi\xF3n a la media macro con tendencias de divergencia de bancos centrales (Carry Trade).",
+      regimeRequirement: "Spreads institucionales estables; permite modelos intrad\xEDa con ventanas de validaci\xF3n m\xE1s compactas.",
+      oosFocus: "OOS valida consistencia durante fluctuaciones de pol\xEDtica monetaria reciente."
+    },
+    forex_minor: {
+      spanMultiplier: 1,
+      minOosMonthsFloor: 6,
+      cycleDescription: "Cruces sin USD; mayor dispersi\xF3n de volatilidad y menor liquidez relativa.",
+      regimeRequirement: "Requiere comprobar estabilidad de spreads en horas asi\xE1ticas y cambios de correlaci\xF3n cruzada.",
+      oosFocus: "OOS verifica resistencia al ensanchamiento friccional nocturno."
+    },
+    stock: {
+      spanMultiplier: 1,
+      minOosMonthsFloor: 6,
+      cycleDescription: "Riesgo idiosincr\xE1tico por reportes trimestrales de earnings y gaps de apertura.",
+      regimeRequirement: "IIS debe cruzar m\xFAltiples temporadas de balances corporativos.",
+      oosFocus: "OOS eval\xFAa desempe\xF1o en el trimestre y semestre m\xE1s reciente."
+    }
+  };
+  var OBJECTIVE_VALIDATION_SPECS = {
+    prop_pass: {
+      label: "Prop Firm Pass (Sprint Evaluaci\xF3n)",
+      icon: "\u26A1",
+      oosRatioModifier: -0.05,
+      // OOS más compacto y enfocado a recencia
+      maxOosMonths: 6,
+      minOosMonths: 3,
+      evoInSampleRatio: 50,
+      rationale: "Foco en sprint a corto plazo (evaluaci\xF3n de 30-90 d\xEDas). El OOS se concentra en los \xFAltimos 3-6 meses para garantizar que la ventaja est\xE9 activa HOY."
+    },
+    prop_keep: {
+      label: "Prop Firm Keep (Fondeada / Consistencia)",
+      icon: "\u{1F6E1}\uFE0F",
+      oosRatioModifier: 0.02,
+      maxOosMonths: 14,
+      minOosMonths: 8,
+      evoInSampleRatio: 55,
+      rationale: "Preservaci\xF3n de cuenta fondeada y retiros peri\xF3dicos. Requiere OOS amplio (8-14 meses) que pruebe resistencia al l\xEDmite de Drawdown diario."
+    },
+    institutional: {
+      label: "Institutional Wealth (Largo Plazo)",
+      icon: "\u{1F3DB}\uFE0F",
+      oosRatioModifier: 0.06,
+      // Mayor proporción de OOS
+      spanMultiplier: 1.2,
+      maxOosMonths: 24,
+      minOosMonths: 12,
+      evoInSampleRatio: 60,
+      rationale: "Filosof\xEDa institucional multianual (DSR \u2265 0.95). Requiere historial extendido (+20%) y OOS de 12-24 meses para demostrar invulnerabilidad a ciclos macro."
+    },
+    machine_gun: {
+      label: "Metralleta Intrad\xEDa (Alto Turnover)",
+      icon: "\u{1F3AF}",
+      oosRatioModifier: -0.04,
+      spanMultiplier: 0.85,
+      maxOosMonths: 5,
+      minOosMonths: 2.5,
+      evoInSampleRatio: 50,
+      rationale: "Alta frecuencia de trades. Como la ventaja microestructural caduca r\xE1pido, se recorta el historial total (-15%) y el OOS se restringe a 2.5-5 meses."
+    },
+    convexity_tail: {
+      label: "Convexity & Tail Hunter (Grandes Asimetr\xEDas)",
+      icon: "\u{1F3F9}",
+      oosRatioModifier: 0.04,
+      spanMultiplier: 1.25,
+      maxOosMonths: 24,
+      minOosMonths: 10,
+      evoInSampleRatio: 65,
+      rationale: "Captura eventos de cola y payoffs >3.5R. Dado que estos eventos ocurren pocas veces al a\xF1o, se ampl\xEDa el historial (+25%) para tener muestra suficiente."
+    },
+    small_compounding: {
+      label: "Small Account Compounding (Inter\xE9s Compuesto)",
+      icon: "\u{1F4C8}",
+      oosRatioModifier: 0,
+      maxOosMonths: 10,
+      minOosMonths: 5,
+      evoInSampleRatio: 50,
+      rationale: "Crecimiento geom\xE9trico equilibrado. 5-10 meses de OOS para evaluar rachas de crecimiento."
+    },
+    high_winrate: {
+      label: "Alta Tasa de Acierto (Win Rate >55%)",
+      icon: "\u{1F3AF}",
+      oosRatioModifier: -0.02,
+      maxOosMonths: 8,
+      minOosMonths: 4,
+      evoInSampleRatio: 50,
+      rationale: "Estrategias de alta probabilidad. OOS de 4-8 meses confirma que la tasa de acierto no colapsa en condiciones adversas."
+    },
+    max_payoff: {
+      label: "M\xE1ximo Payoff (Trend Runners)",
+      icon: "\u{1F4B0}",
+      oosRatioModifier: 0.03,
+      spanMultiplier: 1.15,
+      maxOosMonths: 18,
+      minOosMonths: 8,
+      evoInSampleRatio: 60,
+      rationale: "Dejar correr ganadores. Requiere cruzar ciclos con fases de tendencia sostenida."
+    },
+    low_drawdown: {
+      label: "Bajo Drawdown (Protecci\xF3n Capital)",
+      icon: "\u{1F4C9}",
+      oosRatioModifier: 0.03,
+      maxOosMonths: 12,
+      minOosMonths: 6,
+      evoInSampleRatio: 55,
+      rationale: "Minimizaci\xF3n de p\xE9rdidas m\xE1ximas. El OOS debe atravesar al menos una correcci\xF3n abrupta."
+    }
+  };
+  var STRATEGY_MODE_VALIDATION_SPECS = {
+    scalping: {
+      spanModifier: 0.75,
+      oosMonthsCap: 6,
+      rationale: "Scalping: patrones intrasesi\xF3n de vida corta; prioriza datos recientes."
+    },
+    day: {
+      spanModifier: 1,
+      oosMonthsCap: 14,
+      rationale: "Day Trading: balance est\xE1ndar entre ciclos macro e intrad\xEDa."
+    },
+    swing: {
+      spanModifier: 1.25,
+      oosMonthsCap: 20,
+      rationale: "Swing Trading: posiciones de varios d\xEDas; requiere span m\xE1s largo."
+    },
+    position: {
+      spanModifier: 1.5,
+      oosMonthsCap: 36,
+      rationale: "Position Trading: macro-tendencias; requiere hist\xF3rico muy amplio."
+    }
+  };
+  function formatSqxDate(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(d.getTime())) return "2020.01.01";
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    return `${y}.${m}.${day}`;
+  }
+  function parseSqxDate(str) {
+    if (!str) return null;
+    const s = String(str).trim().replace(/-/g, ".");
+    const parts = s.split(".");
+    if (parts.length !== 3) return null;
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10) - 1;
+    const d = parseInt(parts[2], 10);
+    const dt = new Date(Date.UTC(y, m, d));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  function normalizeTimeframeKey(tf) {
+    if (!tf) return "H1";
+    if (typeof tf === "number") {
+      if (tf <= 1) return "M1";
+      if (tf <= 5) return "M5";
+      if (tf <= 15) return "M15";
+      if (tf <= 30) return "M30";
+      if (tf <= 60) return "H1";
+      if (tf <= 240) return "H4";
+      if (tf <= 1440) return "D1";
+      return "W1";
+    }
+    const s = String(tf).trim().toUpperCase();
+    if (TIMEFRAME_VALIDATION_SPECS[s]) return s;
+    if (s === "1M" || s === "M1") return "M1";
+    if (s === "5M" || s === "M5") return "M5";
+    if (s === "15M" || s === "M15") return "M15";
+    if (s === "30M" || s === "M30") return "M30";
+    if (s === "60M" || s === "1H" || s === "H1") return "H1";
+    if (s === "240M" || s === "4H" || s === "H4") return "H4";
+    if (s === "1D" || s === "D1") return "D1";
+    if (s === "1W" || s === "W1") return "W1";
+    return "H1";
+  }
+  function computeValidationRanges(opts = {}) {
+    const sym = String(opts.sym || "NAS100").toUpperCase().trim();
+    const tfKey = normalizeTimeframeKey(opts.tf || opts.timeframe || "H1");
+    const direction = ["long", "short", "both"].includes(opts.direction) ? opts.direction : "long";
+    const strategyMode = ["scalping", "day", "swing", "position"].includes(opts.strategy) ? opts.strategy : "day";
+    const objectiveKey = opts.objective || (opts.strategyKey ? opts.strategyKey : "prop_pass");
+    const assetType = opts.assetType || classifySym(sym);
+    const tfSpec = TIMEFRAME_VALIDATION_SPECS[tfKey] || TIMEFRAME_VALIDATION_SPECS.H1;
+    const assetSpec = ASSET_ARCHETYPE_SPECS[assetType] || ASSET_ARCHETYPE_SPECS.index;
+    const objSpec = OBJECTIVE_VALIDATION_SPECS[objectiveKey] || OBJECTIVE_VALIDATION_SPECS.prop_pass;
+    const stratSpec = STRATEGY_MODE_VALIDATION_SPECS[strategyMode] || STRATEGY_MODE_VALIDATION_SPECS.day;
+    let spanMult = (assetSpec.spanMultiplier || 1) * (stratSpec.spanModifier || 1);
+    if (objSpec.spanMultiplier) spanMult *= objSpec.spanMultiplier;
+    let dirNote = null;
+    if (assetType === "index") {
+      if (direction === "short") {
+        dirNote = "Direcci\xF3n SHORT en \xEDndice burs\xE1til: dado el sesgo secular alcista, los shorts son operaciones t\xE1cticas de retroceso r\xE1pido. El IIS debe comprobar que la rentabilidad no dependa de un \xFAnico mes de p\xE1nico.";
+        spanMult *= 1.1;
+      } else if (direction === "long") {
+        dirNote = "Direcci\xF3n LONG en \xEDndice burs\xE1til: alineado con la prima de riesgo estructural. El IIS debe contener una fase de contracci\xF3n profunda para validar filtros anti-crash.";
+      }
+    }
+    let totalMonths = tfSpec.idealSpanMonths * spanMult;
+    totalMonths = Math.max(tfSpec.minSpanMonths, Math.min(tfSpec.maxSpanMonths * 1.3, totalMonths));
+    let effectiveOosRatio = tfSpec.oosRatio + (objSpec.oosRatioModifier || 0);
+    effectiveOosRatio = Math.max(0.12, Math.min(0.35, effectiveOosRatio));
+    let oosMonths = totalMonths * effectiveOosRatio;
+    if (objSpec.maxOosMonths) oosMonths = Math.min(objSpec.maxOosMonths, oosMonths);
+    if (objSpec.minOosMonths) oosMonths = Math.max(objSpec.minOosMonths, oosMonths);
+    if (stratSpec.oosMonthsCap) oosMonths = Math.min(stratSpec.oosMonthsCap, oosMonths);
+    if (assetSpec.minOosMonthsFloor && !objSpec.maxOosMonths) oosMonths = Math.max(assetSpec.minOosMonthsFloor, oosMonths);
+    const minFloor = Math.min(objSpec.minOosMonths || 3, Math.max(2, totalMonths * 0.04));
+    oosMonths = Math.min(totalMonths * 0.4, Math.max(minFloor, oosMonths));
+    if (objSpec.maxOosMonths) oosMonths = Math.min(objSpec.maxOosMonths, oosMonths);
+    const iisMonths = totalMonths - oosMonths;
+    let dEnd = opts.anchorDate ? parseSqxDate(opts.anchorDate) : null;
+    if (!dEnd) {
+      if (opts.dataSpan && opts.dataSpan.last) {
+        dEnd = new Date(opts.dataSpan.last);
+      } else {
+        dEnd = new Date(Date.UTC(2026, 8, 24));
+      }
+    }
+    const oosDays = Math.round(oosMonths * 30.4375);
+    const totalDays = Math.round(totalMonths * 30.4375);
+    const iisDays = totalDays - oosDays;
+    const msDay = 864e5;
+    const dStart = new Date(dEnd.getTime() - totalDays * msDay);
+    const dOosFrom = new Date(dEnd.getTime() - oosDays * msDay);
+    const dIisTo = new Date(dOosFrom.getTime() - msDay);
+    const isFromString = formatSqxDate(dStart);
+    const isToString = formatSqxDate(dIisTo);
+    const oosFromString = formatSqxDate(dOosFrom);
+    const oosToString = formatSqxDate(dEnd);
+    const iisPct = parseFloat((100 * (1 - oosDays / totalDays)).toFixed(1));
+    const oosPct = parseFloat((100 * (oosDays / totalDays)).toFixed(1));
+    const estimatedBars = Math.round(totalDays * tfSpec.barsPerDay * (assetType === "index" || assetType === "stock" ? 0.35 : 0.95));
+    const estimatedTrades = Math.max(tfSpec.minTradesRecommended, Math.round(totalMonths / 12 * tfSpec.expectedTradesPerYear));
+    const sqxXml = `<OutOfSample showGraph="true">
+  <Range dateFrom="${isFromString}" dateTo="${isToString}" type="isv" />
+  <Range dateFrom="${oosFromString}" dateTo="${oosToString}" />
+</OutOfSample>`;
+    const sqxSetupXml = `<Setup dateFrom="${isFromString}" dateTo="${oosToString}" testPrecision="${tfSpec.recommendedSqxPrecision === "Tick" ? 0 : 1}" session="No Session">
+  <Chart symbol="${sym}" timeframe="${tfKey}" />
+</OutOfSample>`;
+    const rationales = [
+      `Temporalidad ${tfKey}: ${tfSpec.tfRationale}`,
+      `Arquetipo ${assetType.toUpperCase()} (${sym}): ${assetSpec.cycleDescription} ${assetSpec.regimeRequirement}`,
+      `Objetivo ${objSpec.label}: ${objSpec.rationale}`,
+      `Partici\xF3n matem\xE1tica: ${iisMonths.toFixed(1)} meses IIS (${iisPct}%) para evoluci\xF3n gen\xE9tica + ${oosMonths.toFixed(1)} meses OOS (${oosPct}%) para validaci\xF3n ciega de degradaci\xF3n.`
+    ];
+    if (dirNote) rationales.push(dirNote);
+    return {
+      symbol: sym,
+      timeframe: tfKey,
+      direction,
+      strategyMode,
+      objective: objectiveKey,
+      objectiveLabel: objSpec.label,
+      assetType,
+      fullHistory: {
+        dateFrom: isFromString,
+        dateTo: oosToString,
+        totalMonths: parseFloat(totalMonths.toFixed(1)),
+        totalDays,
+        estimatedBars
+      },
+      iis: {
+        name: "In-Sample Validation (IIS / ISV)",
+        dateFrom: isFromString,
+        dateTo: isToString,
+        months: parseFloat(iisMonths.toFixed(1)),
+        days: iisDays,
+        pct: iisPct,
+        type: "isv",
+        evoInSampleRatio: objSpec.evoInSampleRatio || tfSpec.evoInSampleRatio,
+        description: "Espacio de construcci\xF3n y calibraci\xF3n gen\xE9tica de bloques. SQX evoluciona sobre este bloque con validaci\xF3n interna."
+      },
+      oos: {
+        name: "Out-of-Sample Puro (OOS)",
+        dateFrom: oosFromString,
+        dateTo: oosToString,
+        months: parseFloat(oosMonths.toFixed(1)),
+        days: oosDays,
+        pct: oosPct,
+        type: "oos",
+        description: "Muestra no vista para auditar retenci\xF3n de Sharpe, Win Rate y Profit Factor (degradaci\xF3n <35% aceptable; \u226570% robust edge)."
+      },
+      metrics: {
+        estimatedBars,
+        barsPerDay: tfSpec.barsPerDay,
+        minTradesRecommended: tfSpec.minTradesRecommended,
+        estimatedTrades,
+        stagnationMaxDays: tfSpec.stagnationMaxDays,
+        recommendedSqxPrecision: tfSpec.recommendedSqxPrecision,
+        recommendedPrecision: tfSpec.recommendedSqxPrecision,
+        wfmRuns: tfSpec.wfmRuns,
+        wfmOosPct: tfSpec.wfmOosPct,
+        decayHorizonMonths: tfSpec.decayHorizonMonths
+      },
+      rationales,
+      sqxXml,
+      sqxSetupXml
+    };
+  }
+  function buildOutOfSampleXml(iisDateFrom, iisDateTo, oosDateFrom, oosDateTo) {
+    const isFrom = formatSqxDate(iisDateFrom);
+    const isTo = formatSqxDate(iisDateTo);
+    const oosFrom = formatSqxDate(oosDateFrom);
+    const oosTo = formatSqxDate(oosDateTo);
+    return `<OutOfSample showGraph="true">
+  <Range dateFrom="${isFrom}" dateTo="${isTo}" type="isv" />
+  <Range dateFrom="${oosFrom}" dateTo="${oosTo}" />
+</OutOfSample>`;
   }
   return __toCommonJS(index_exports);
 })();
