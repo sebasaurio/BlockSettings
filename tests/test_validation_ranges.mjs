@@ -110,6 +110,72 @@ t('Convexity Tail Hunter amplía historial total para acumular eventos de cola r
   assert.ok(tail.rationales.some(r => r.includes('eventos de cola') || r.includes('asimetrías')), 'Rationale de cola presente');
 });
 
+t('Objetivos nuevos (breakeven_focused, news_safe, adaptive, structure) tienen especificaciones dedicadas', () => {
+  const be = computeValidationRanges({ sym: 'EURUSD', tf: 'M15', objective: 'breakeven_focused' });
+  const news = computeValidationRanges({ sym: 'EURUSD', tf: 'H1', objective: 'news_safe' });
+  const adapt = computeValidationRanges({ sym: 'EURUSD', tf: 'H1', objective: 'adaptive' });
+  const struct = computeValidationRanges({ sym: 'EURUSD', tf: 'H1', objective: 'structure' });
+
+  assert.equal(be.objective, 'breakeven_focused');
+  assert.ok(be.rationales.some(r => r.includes('Break-Even')), 'Rationale de Break-Even');
+  assert.ok(news.fullHistory.totalMonths > be.fullHistory.totalMonths, 'News safe requiere más historial');
+  assert.ok(news.rationales.some(r => r.includes('macro') || r.includes('Noticias')), 'Rationale de noticias');
+  assert.equal(adapt.objective, 'adaptive');
+  assert.equal(struct.objective, 'structure');
+});
+
+console.log('═══ Tipo de Estrategia / Kits (Trend vs Reversion vs Breakout vs Volatility) ═══');
+
+t('Trend Following incrementa el span total y el umbral de operaciones mínimas recomendadas', () => {
+  const dayBase = computeValidationRanges({ sym: 'NAS100', tf: 'M15', strategy: 'day' });
+  const trendStrat = computeValidationRanges({ sym: 'NAS100', tf: 'M15', strategy: 'day', kit: 'trend' });
+
+  assert.ok(trendStrat.fullHistory.totalMonths > dayBase.fullHistory.totalMonths, 'Trend Following debe ampliar el span total para cruzar fases tendenciales y de consolidación');
+  assert.ok(trendStrat.metrics.minTradesRecommended > dayBase.metrics.minTradesRecommended, 'Trend Following requiere mayor muestra de trades');
+  assert.ok(trendStrat.rationales.some(r => r.includes('Trend Following') && (r.includes('payoffs') || r.includes('tendencia'))), 'Rationale de Trend Following');
+});
+
+t('Mean Reversion acorta el historial priorizando recencia para evitar sesgos de microestructura extinta', () => {
+  const dayBase = computeValidationRanges({ sym: 'EURUSD', tf: 'M15', strategy: 'day' });
+  const revStrat = computeValidationRanges({ sym: 'EURUSD', tf: 'M15', strategy: 'day', kit: 'reversion' });
+
+  assert.ok(revStrat.fullHistory.totalMonths < dayBase.fullHistory.totalMonths, 'Mean Reversion debe priorizar recencia microestructural');
+  assert.ok(revStrat.metrics.decayHorizonMonths < dayBase.metrics.decayHorizonMonths, 'Vida media de Mean Reversion decae más rápido');
+  assert.ok(revStrat.rationales.some(r => r.includes('Mean Reversion') && r.includes('recencia')), 'Rationale de Mean Reversion');
+});
+
+t('Breakout y Volatility integran requerimientos de cambio de régimen de compresión a expansión', () => {
+  const boStrat = computeValidationRanges({ sym: 'XAUUSD', tf: 'H1', kit: 'breakout' });
+  const volStrat = computeValidationRanges({ sym: 'XAUUSD', tf: 'H1', kit: 'volatility' });
+  const multiKit = computeValidationRanges({ sym: 'XAUUSD', tf: 'H1', kit: ['trend', 'breakout'] });
+
+  assert.ok(boStrat.rationales.some(r => r.includes('Breakout') && r.includes('squeeze')), 'Breakout menciona squeeze');
+  assert.ok(volStrat.rationales.some(r => r.includes('Volatilidad')), 'Volatility menciona clusters/choques');
+  assert.equal(multiKit.activeKits.length, 2, 'Multi-kit debe reconocer ambos arquetipos');
+  assert.ok(multiKit.rationales.some(r => r.includes('Trend Following')) && multiKit.rationales.some(r => r.includes('Breakout')), 'Multi-kit incluye ambas justificaciones');
+});
+
+console.log('═══ Asimetría Direccional Expandida (Crypto, Commodities, Forex) ═══');
+
+t('SHORT en Crypto advierte sobre alto riesgo asimétrico y liquidación en rallies post-halving', () => {
+  const cryptoLong = computeValidationRanges({ sym: 'BTCUSD', tf: 'H1', direction: 'long' });
+  const cryptoShort = computeValidationRanges({ sym: 'BTCUSD', tf: 'H1', direction: 'short' });
+
+  assert.ok(cryptoShort.fullHistory.totalMonths >= cryptoLong.fullHistory.totalMonths, 'Short en crypto requiere historial amplio para auditar riesgo de quiebra');
+  assert.ok(cryptoShort.rationales.some(r => r.includes('SHORT en criptoactivos') && r.includes('asimétrico')), 'Advertencia de riesgo asimétrico en short de crypto');
+  assert.ok(cryptoLong.rationales.some(r => r.includes('LONG en criptoactivos') && r.includes('Criptoinvierno')), 'Long en crypto exige cruzar Criptoinvierno');
+});
+
+t('Commodities y Forex manejan notas direccionales contextuales para coberturas y Carry Trade', () => {
+  const commLong = computeValidationRanges({ sym: 'XAUUSD', tf: 'H1', direction: 'long' });
+  const commShort = computeValidationRanges({ sym: 'XAUUSD', tf: 'H1', direction: 'short' });
+  const fxBoth = computeValidationRanges({ sym: 'EURUSD', tf: 'H1', direction: 'both' });
+
+  assert.ok(commLong.rationales.some(r => r.includes('inflación') || r.includes('cobertura')), 'Commodity long destaca cobertura');
+  assert.ok(commShort.rationales.some(r => r.includes('contra-estacionales') || r.includes('shocks')), 'Commodity short destaca shocks');
+  assert.ok(fxBoth.rationales.some(r => r.includes('suma cero') || r.includes('paridades')), 'Forex both destaca equilibrio macro');
+});
+
 console.log('═══ Invariantes de Fechas y XML SQX ═══');
 
 t('Invariante de frontera SQX: IIS termina exactamente 1 día antes que inicio de OOS', () => {
@@ -122,15 +188,50 @@ t('Invariante de frontera SQX: IIS termina exactamente 1 día antes que inicio d
   assert.equal(res.oos.dateTo, '2026.09.24', 'La fecha final debe ser la fecha ancla');
 });
 
-t('Generación de XML OutOfSample válido con atributo isv', () => {
+t('Generación de XML OutOfSample y Setup válidos con sintaxis estricta y tags bien cerrados', () => {
   const res = computeValidationRanges({ sym: 'NAS100', tf: 'H1', anchorDate: '2026.09.24' });
   assert.ok(res.sqxXml.includes('<OutOfSample showGraph="true">'), 'Tag OutOfSample presente');
   assert.ok(res.sqxXml.includes('type="isv"'), 'Primer Range marcado como isv');
   assert.ok(res.sqxXml.includes(`dateTo="${res.oos.dateTo}"`), 'Fecha final en OOS');
+  assert.ok(res.sqxXml.endsWith('</OutOfSample>'), 'OutOfSample debe cerrar con </OutOfSample>');
+
+  // sqxSetupXml DEBE cerrar con </Setup>, NO con </OutOfSample>
+  assert.ok(res.sqxSetupXml.startsWith('<Setup dateFrom="'), 'Setup tag abre correctamente');
+  assert.ok(res.sqxSetupXml.endsWith('</Setup>'), 'Setup XML DEBE cerrar con </Setup> y no quedar malformado');
+  assert.ok(!res.sqxSetupXml.includes('</OutOfSample>'), 'Setup XML no debe contener tag de cierre huérfano </OutOfSample>');
 
   const customXml = buildOutOfSampleXml('2020.01.01', '2025.12.31', '2026.01.01', '2026.09.24');
   assert.ok(customXml.includes('dateFrom="2020.01.01" dateTo="2025.12.31" type="isv"'));
   assert.ok(customXml.includes('dateFrom="2026.01.01" dateTo="2026.09.24"'));
+});
+
+console.log('═══ Robustez de Helpers (normalizeTimeframeKey & parseSqxDate) ═══');
+
+t('normalizeTimeframeKey maneja números en string, sufijos de minutos y mayúsculas/minúsculas', () => {
+  assert.equal(normalizeTimeframeKey('15'), 'M15', 'String "15" -> M15');
+  assert.equal(normalizeTimeframeKey('60'), 'H1', 'String "60" -> H1');
+  assert.equal(normalizeTimeframeKey('240'), 'H4', 'String "240" -> H4');
+  assert.equal(normalizeTimeframeKey('1440'), 'D1', 'String "1440" -> D1');
+  assert.equal(normalizeTimeframeKey('15m'), 'M15', 'String "15m" -> M15');
+  assert.equal(normalizeTimeframeKey('15min'), 'M15', 'String "15min" -> M15');
+  assert.equal(normalizeTimeframeKey('1h'), 'H1', 'String "1h" -> H1');
+  assert.equal(normalizeTimeframeKey('4h'), 'H4', 'String "4h" -> H4');
+  assert.equal(normalizeTimeframeKey('1d'), 'D1', 'String "1d" -> D1');
+});
+
+t('parseSqxDate parsea ISO strings con ms, objetos Date y rechaza fechas imposibles', () => {
+  const dt1 = parseSqxDate('2026-09-24T12:00:00.000Z');
+  assert.ok(dt1 instanceof Date, 'ISO con ms debe ser reconocido');
+  assert.equal(formatSqxDate(dt1), '2026.09.24', 'Debe formatear a 2026.09.24');
+
+  const dt2 = parseSqxDate(new Date(Date.UTC(2025, 5, 15)));
+  assert.equal(formatSqxDate(dt2), '2025.06.15', 'Objeto Date debe ser reconocido');
+
+  const invalid1 = parseSqxDate('nonsense');
+  assert.strictEqual(invalid1, null, 'Texto inválido retorna null');
+
+  const invalid2 = parseSqxDate('2026.14.99');
+  assert.strictEqual(invalid2, null, 'Mes y día fuera de rango retornan null');
 });
 
 console.log('═══ Paridad con Barrel index.mjs ═══');
@@ -142,6 +243,7 @@ t('Funciones y constantes exportadas están presentes en index.mjs', () => {
   assert.ok(core.ASSET_ARCHETYPE_SPECS);
   assert.ok(core.OBJECTIVE_VALIDATION_SPECS);
   assert.ok(core.STRATEGY_MODE_VALIDATION_SPECS);
+  assert.ok(core.STRATEGY_TYPE_VALIDATION_SPECS);
 });
 
 console.log('\nAll validation range tests passed.');

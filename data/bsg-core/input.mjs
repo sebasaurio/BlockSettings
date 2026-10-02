@@ -22,7 +22,9 @@ export function parseCalibrateInput(params) {
                  ? Number(params.dailyVol) : null;
   const interval = params.interval ? String(params.interval) : null;
   const period   = params.period   ? String(params.period)   : null;
-  return { sym, tf, strategy, kit, direction, dailyVol, interval, period };
+  const objective = params.objective ? String(params.objective).trim().toLowerCase() : null;
+  const anchorDate = params.anchorDate ? String(params.anchorDate).trim() : null;
+  return { sym, tf, strategy, kit, direction, dailyVol, interval, period, objective, anchorDate };
 }
 
 export function validateCalibrateInput(input) {

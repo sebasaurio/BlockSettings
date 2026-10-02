@@ -74,6 +74,7 @@ export async function runCalibration(input, { requestUrl }) {
     tf: input.tf,
     direction: input.direction,
     strategy: input.strategy,
+    kit: input.kit,
     objective: input.objective,
     anchorDate: input.anchorDate,
   });

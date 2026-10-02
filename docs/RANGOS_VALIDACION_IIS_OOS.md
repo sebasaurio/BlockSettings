@@ -57,10 +57,10 @@ Muchos desarrolladores aplican arbitrariamente un corte estático de "70% IS / 3
 
 ## 2. Matriz Multi-Dimensional de Calibración
 
-El generador calibra los horizontes óptimos según 5 dimensiones simultáneas:
+El generador calibra los horizontes óptimos según 6 dimensiones simultáneas y ortogonales:
 
-$$\text{Span Total} = \text{SpanBase}(\text{TF}) \times M_{\text{activo}} \times M_{\text{filosofía}} \times M_{\text{dirección}}$$
-$$\text{OOS Ratio} = \text{OOSBase}(\text{TF}) + \Delta_{\text{filosofía}}$$
+$$\text{Span Total} = \text{SpanBase}(\text{TF}) \times M_{\text{activo}} \times M_{\text{modo}} \times M_{\text{tipo}} \times M_{\text{filosofía}} \times M_{\text{dirección}}$$
+$$\text{OOS Ratio} = \text{OOSBase}(\text{TF}) + \Delta_{\text{filosofía}} + \Delta_{\text{tipo}}$$
 
 ### A. Dimensión Timeframe: Densidad y Vida Media
 
@@ -85,7 +85,7 @@ $$\text{OOS Ratio} = \text{OOSBase}(\text{TF}) + \Delta_{\text{filosofía}}$$
    - **OOS:** Debe centrarse en el régimen reciente con tasas altas y valoración moderna (2025–2026).
 
 2. **Criptoactivos (`crypto`: BTCUSD, ETHUSD):**
-   - **Ciclo Cuatrienal de Halving:** Los criptoactivos se rigen por fases regulares de ~4 años (Bull parabólico $\rightarrow$ Criptoinvierno -80% $\rightarrow$ Acumulación $\rightarrow$ Pre-Halving).
+   - **Ciclo Cuatrienal de Halving:** Los criptoactivos se rigen por fases regulares de ~4 años (Bull parabólico $\rightarrow$ Criptoinvierno -80% $\rightarrow$ Acumulación $\rightarrow$ Pre-Halving). Operan **24/7/365** sin descansos de fin de semana.
    - **Requisito IIS:** Para H1+, el IIS debe abarcar idealmente un ciclo completo (~48 meses). Para M15, al menos 2.5–3 años para ver transiciones de régimen.
 
 3. **Materias Primas & Metales (`commodity`: XAUUSD, OIL, NATGAS):**
@@ -93,20 +93,42 @@ $$\text{OOS Ratio} = \text{OOSBase}(\text{TF}) + \Delta_{\text{filosofía}}$$
    - **Requisito IIS:** Debe balancear compresión y volatilidad desatada (2020 Covid, 2022 guerra, 2024 récords históricos en Oro).
 
 4. **Forex (`forex_major`, `forex_minor`: EURUSD, USDJPY):**
-   - **Reversión a la Media & Tasas:** Divisas con equilibrio de largo plazo y tendencias ligadas a divergencia de bancos centrales (ej. Carry Trade en JPY).
+   - **Reversión a la Media & Tasas:** Divisas con equilibrio macroeconómico relativo y tendencias ligadas a divergencia de bancos centrales (ej. Carry Trade en JPY).
    - **Spreads Estables:** Permite timeframes más cortos sin riesgo de spikes artificiales por comisiones.
 
 ---
 
-### C. Dimensión Dirección Operativa (LONG vs SHORT)
+### C. Dimensión Dirección Operativa (LONG vs SHORT vs BOTH)
 
-- **LONG en Índices:** Alineado con la tendencia de largo plazo. El riesgo reside en los Drawdowns de caídas bruscas.
-- **SHORT en Índices:** Asimetría extrema. Las caídas son rápidas, volátiles y de corta duración, pagando además costo de swap/financiamiento. El generador amplía el historial en un +10% para los modelos `short` sobre índices, asegurando que el edge no provenga de un único evento aislado de pánico.
-- **BOTH (Bidireccional):** Valida paridad de aciertos entre ambos lados sin canibalización mutua.
+- **Índices Bursátiles:**
+  - **LONG:** Alineado con la prima de riesgo estructural. Requiere auditar drawdown en contracciones profundas.
+  - **SHORT:** Asimetría extrema. Las caídas son rápidas, violentas y puntuales, con costo de swap negativo en CFDs. Se amplía el span (+10%) para verificar que el edge no dependa de un único mes de pánico aislado.
+  - **BOTH:** Verifica que la rama corta no canibalice la deriva estructural compradora.
+- **Criptoactivos:**
+  - **SHORT:** Riesgo asimétrico muy alto de liquidación en expansiones parabólicas post-halving y funding rates desfavorables. Se amplía el historial (+15%) y se audita supervivencia a fases eufóricas.
+  - **LONG:** Exige cruzar un Criptoinvierno (-70% a -85%) para demostrar alfa genuino y no simple beta alcista.
+  - **BOTH:** Comprueba que los cortos se restrinjan durante expansiones violentas.
+- **Materias Primas:**
+  - **LONG:** Cobertura contra inflación y primas de riesgo geopolítico.
+  - **SHORT:** Operaciones de reversión hacia costos marginales de producción; stops estrictos ante shocks de oferta.
+- **Forex:**
+  - **BOTH:** Paridades macro de suma cero; se audita paridad de aciertos sin fricción excesiva de rollover.
+  - **LONG/SHORT:** Expuesto al diferencial de tipos de interés (Carry Trade) entre los dos bancos centrales.
 
 ---
 
-### D. Dimensión Filosofía y Objetivo de Cuenta
+### D. Dimensión Tipo de Estrategia / Kit (Arquetipo Cuantitativo)
+
+| Kit | Arquetipo | Span Mult | OOS Ratio Mod | Trades Mín | Racionalidad Cuantitativa |
+| :---: | :---: | :---: | :---: | :---: | :--- |
+| `trend` | **Trend Following** | **1.15×** (+15%) | +0.02 | +25% | Payoffs altos (>2.5R) y win rates 35-45%. Los clusters de tendencia exigen historial más amplio para cruzar largos periodos de consolidación sin sobreajuste. |
+| `reversion` | **Mean Reversion** | **0.85×** (-15%) | -0.03 | +10% | Alta tasa de acierto (>55-65%). La ventaja microestructural caduca rápidamente; exige alta recencia y OOS corto para evitar calibrar sobre regímenes extintos. |
+| `breakout` | **Breakout / Squeeze** | **1.05×** (+5%) | 0.00 | +5% | Opera en la transición de compresión a expansión de volatilidad. OOS debe atravesar trampas de ruptura falsa en bajo volumen. |
+| `volatility` | **Volatility / ATR** | **1.05×** (+5%) | +0.01 | 1.0× | Modela clusters de volatilidad. Requiere alternancia entre regímenes de baja, normal y alta volatilidad en IIS y OOS. |
+
+---
+
+### E. Dimensión Filosofía y Objetivo de Cuenta
 
 | Objetivo | Filosofía Cuantitativa | OOS Enfoque | OOS Duración | Evo Ratio | Racionalidad |
 |---|---|---|---|:---:|---|
@@ -115,7 +137,14 @@ $$\text{OOS Ratio} = \text{OOSBase}(\text{TF}) + \Delta_{\text{filosofía}}$$
 | `institutional`| **Preservación y DSR ≥ 0.95** | Multianual | **12 – 24 meses** | 60% | Span extendido (+20%) para verificar robustez estocástica. |
 | `machine_gun` | **Alto Turnover Intradía** | Microestructura Rápida | **2.5 – 5 meses** | 50% | Historial compacto (-15%); evita spreads obsoletos. |
 | `convexity_tail`| **Payoffs > 3.5R (Runners)** | Eventos de Cola | **10 – 24 meses** | 65% | Span extendido (+25%); los eventos raros exigen más años. |
+| `small_compounding`| **Interés Compuesto Equilibrado** | Curva de Equity Suave | **5 – 10 meses** | 50% | Crecimiento geométrico consistente con ratio Sharpe equilibrado. |
 | `high_winrate`| **Alta Tasa de Acierto (>55%)** | Regularidad | **4 – 8 meses** | 50% | Valida que el win rate se sostenga en OOS. |
+| `max_payoff` | **Máximo Payoff (Trend Runners)** | Rallies Sostenidos | **8 – 18 meses** | 60% | Deja correr ganadores; atraviesa fases de tendencia macro. |
+| `low_drawdown`| **Protección de Capital** | Correcciones Abruptas | **6 – 12 meses** | 55% | Minimización de pérdidas máximas ante shocks de volatilidad. |
+| `breakeven_focused`| **Foco en Break-Even Temprano** | Fricción y Deslizamiento | **4 – 8 meses** | 50% | Verifica que el trigger BE no estrangule trades ganadores en OOS. |
+| `news_safe` | **Resistente a Noticias Macro** | Publicaciones de Alto Impacto | **8 – 18 meses** | 60% | Historial extendido (+15%) para cruzar decenas de NFP/IPC/tasas. |
+| `adaptive` | **Adaptativo Dinámico MFE/MAE** | Transición de Regímenes | **6 – 12 meses** | 55% | Confirma que los parámetros dinámicos se adapten sin rezago. |
+| `structure` | **Estructura Técnica (Swings)** | Soportes y Resistencias | **6 – 14 meses** | 55% | Audita la solidez empírica de extremos estructurales. |
 
 ---
 

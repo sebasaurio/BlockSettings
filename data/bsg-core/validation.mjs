@@ -297,9 +297,48 @@ export const OBJECTIVE_VALIDATION_SPECS = {
     evoInSampleRatio: 55,
     rationale: 'Minimización de pérdidas máximas. El OOS debe atravesar al menos una corrección abrupta.',
   },
+  breakeven_focused: {
+    label: 'Foco en Break-Even (Protección Rápida)',
+    icon: '🔄',
+    oosRatioModifier: -0.02,
+    maxOosMonths: 8,
+    minOosMonths: 4,
+    evoInSampleRatio: 50,
+    rationale: 'Estrategias con avance rápido de Stop a Break-Even. El OOS debe verificar que el trigger de BE no estrangule las operaciones ganadoras ante ruido de microestructura y slippage.',
+  },
+  news_safe: {
+    label: 'Resistente a Noticias (Eventos Macro)',
+    icon: '📰',
+    oosRatioModifier: 0.04,
+    spanMultiplier: 1.15,
+    maxOosMonths: 18,
+    minOosMonths: 8,
+    evoInSampleRatio: 60,
+    rationale: 'Tolerancia a spikes macroeconómicos. Requiere historial ampliado (+15%) para cruzar decenas de publicaciones de alto impacto (NFP, IPC, tipos de interés) y verificar que los ensanchamientos de spread no rompan el edge.',
+  },
+  adaptive: {
+    label: 'Adaptativo (Dinámico MFE/MAE)',
+    icon: '🧠',
+    oosRatioModifier: 0.01,
+    spanMultiplier: 1.05,
+    maxOosMonths: 12,
+    minOosMonths: 6,
+    evoInSampleRatio: 55,
+    rationale: 'Ajuste adaptativo a la volatilidad y fuerza tendencial (ADX/squeeze). El OOS confirma que los parámetros dinámicos transicionen con fluidez entre regímenes sin rezago.',
+  },
+  structure: {
+    label: 'Estructura de Mercado (Swings & Excursiones)',
+    icon: '📐',
+    oosRatioModifier: 0.02,
+    spanMultiplier: 1.10,
+    maxOosMonths: 14,
+    minOosMonths: 6,
+    evoInSampleRatio: 55,
+    rationale: 'Niveles técnicos anclados a swings y percentiles MAE. Requiere un OOS representativo para confirmar la validez empírica de los soportes y resistencias.',
+  },
 };
 
-// ── Moduladores por Modo de Estrategia ───────────────────────────────────────
+// ── Moduladores por Modo de Estrategia (Horizonte Operativo) ─────────────────
 export const STRATEGY_MODE_VALIDATION_SPECS = {
   scalping: {
     spanModifier: 0.75,
@@ -323,6 +362,54 @@ export const STRATEGY_MODE_VALIDATION_SPECS = {
   },
 };
 
+// ── Moduladores por Tipo de Estrategia / Kit (Arquetipo Cuantitativo) ─────────
+export const STRATEGY_TYPE_VALIDATION_SPECS = {
+  trend: {
+    key: 'trend',
+    label: 'Trend Following (Tendencial / Momentum)',
+    icon: '📈',
+    spanMultiplier: 1.15,
+    oosRatioModifier: 0.02,
+    minTradesModifier: 1.25,
+    evoInSampleRatioModifier: 5,
+    decayModifier: 1.10,
+    rationale: 'Trend Following: Opera con tasas de acierto moderadas (~35-45%) y payoffs elevados (>2.5R). Los clusters de tendencia se intercalan con prolongadas fases laterales; requiere un historial extendido (+15%) y mayor muestra de operaciones para validar que la expectativa positiva no dependa de un único rally aislado.',
+  },
+  reversion: {
+    key: 'reversion',
+    label: 'Mean Reversion (Reversión a la Media)',
+    icon: '🔄',
+    spanMultiplier: 0.85,
+    oosRatioModifier: -0.03,
+    minTradesModifier: 1.10,
+    evoInSampleRatioModifier: 0,
+    decayModifier: 0.70,
+    rationale: 'Mean Reversion: Explota ineficiencias de corto plazo y extremos estadísticos (win rate >55-65%). La ventaja microestructural caduca rápidamente; requiere mayor recencia (historial -15%) y horizonte OOS más acotado para evitar sobreajuste a regímenes de volatilidad y liquidez extintos.',
+  },
+  breakout: {
+    key: 'breakout',
+    label: 'Breakout (Ruptura de Rangos / Squeeze)',
+    icon: '🚀',
+    spanMultiplier: 1.05,
+    oosRatioModifier: 0.0,
+    minTradesModifier: 1.05,
+    evoInSampleRatioModifier: 0,
+    decayModifier: 1.0,
+    rationale: 'Breakout: Opera en la transición crítica entre contracción de volatilidad (squeeze) y expansión tendencial. El OOS debe comprobar resistencia a trampas de falsas rupturas durante regímenes de bajo volumen.',
+  },
+  volatility: {
+    key: 'volatility',
+    label: 'Volatility (Volatilidad y Expansión ATR)',
+    icon: '〰',
+    spanMultiplier: 1.05,
+    oosRatioModifier: 0.01,
+    minTradesModifier: 1.0,
+    evoInSampleRatioModifier: 0,
+    decayModifier: 1.0,
+    rationale: 'Volatilidad: Modela clusters de volatilidad y choques de rango. Requiere que tanto IIS como OOS contengan cambios de régimen entre baja, normal y alta volatilidad.',
+  },
+};
+
 // ── Helper de fecha a string SQX (YYYY.MM.DD) ───────────────────────────────
 export function formatSqxDate(date) {
   const d = (date instanceof Date) ? date : new Date(date);
@@ -333,16 +420,32 @@ export function formatSqxDate(date) {
   return `${y}.${m}.${day}`;
 }
 
-export function parseSqxDate(str) {
-  if (!str) return null;
-  const s = String(str).trim().replace(/-/g, '.');
-  const parts = s.split('.');
-  if (parts.length !== 3) return null;
-  const y = parseInt(parts[0], 10);
-  const m = parseInt(parts[1], 10) - 1;
-  const d = parseInt(parts[2], 10);
-  const dt = new Date(Date.UTC(y, m, d));
-  return Number.isNaN(dt.getTime()) ? null : dt;
+export function parseSqxDate(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : new Date(Date.UTC(val.getUTCFullYear(), val.getUTCMonth(), val.getUTCDate()));
+  }
+  if (typeof val === 'number') {
+    const dt = new Date(val);
+    return Number.isNaN(dt.getTime()) ? null : new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
+  }
+  const s = String(val).trim();
+  const m = s.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})/);
+  if (!m) {
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) {
+      return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate()));
+    }
+    return null;
+  }
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10) - 1;
+  const d = parseInt(m[3], 10);
+  const dt = new Date(Date.UTC(y, mo, d));
+  if (Number.isNaN(dt.getTime()) || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return dt;
 }
 
 // ── Helper para normalizar timeframe ─────────────────────────────────────────
@@ -360,14 +463,18 @@ export function normalizeTimeframeKey(tf) {
   }
   const s = String(tf).trim().toUpperCase();
   if (TIMEFRAME_VALIDATION_SPECS[s]) return s;
-  if (s === '1M' || s === 'M1') return 'M1';
-  if (s === '5M' || s === 'M5') return 'M5';
-  if (s === '15M' || s === 'M15') return 'M15';
-  if (s === '30M' || s === 'M30') return 'M30';
-  if (s === '60M' || s === '1H' || s === 'H1') return 'H1';
-  if (s === '240M' || s === '4H' || s === 'H4') return 'H4';
-  if (s === '1D' || s === 'D1') return 'D1';
-  if (s === '1W' || s === 'W1') return 'W1';
+  const num = Number(s);
+  if (!Number.isNaN(num) && num > 0) {
+    return normalizeTimeframeKey(num);
+  }
+  if (s === '1M' || s === 'M1' || s === '1MIN') return 'M1';
+  if (s === '5M' || s === 'M5' || s === '5MIN') return 'M5';
+  if (s === '15M' || s === 'M15' || s === '15MIN') return 'M15';
+  if (s === '30M' || s === 'M30' || s === '30MIN') return 'M30';
+  if (s === '60M' || s === '1H' || s === 'H1' || s === '60MIN') return 'H1';
+  if (s === '240M' || s === '4H' || s === 'H4' || s === '240MIN') return 'H4';
+  if (s === '1D' || s === 'D1' || s === '1440M' || s === 'DAILY') return 'D1';
+  if (s === '1W' || s === 'W1' || s === '10080M' || s === 'WEEKLY') return 'W1';
   return 'H1';
 }
 
@@ -385,27 +492,87 @@ export function computeValidationRanges(opts = {}) {
   const objSpec = OBJECTIVE_VALIDATION_SPECS[objectiveKey] || OBJECTIVE_VALIDATION_SPECS.prop_pass;
   const stratSpec = STRATEGY_MODE_VALIDATION_SPECS[strategyMode] || STRATEGY_MODE_VALIDATION_SPECS.day;
 
-  // 1. Duración del Span Total (en meses)
-  let spanMult = (assetSpec.spanMultiplier || 1.0) * (stratSpec.spanModifier || 1.0);
+  // 1. Moduladores de Tipo de Estrategia / Kit (Trend vs Reversion vs Breakout vs Volatility)
+  const kitInput = opts.kit || opts.strategyType || opts.archetype;
+  let activeKits = [];
+  if (Array.isArray(kitInput)) {
+    activeKits = kitInput.map(k => String(k).toLowerCase().trim()).filter(k => STRATEGY_TYPE_VALIDATION_SPECS[k]);
+  } else if (typeof kitInput === 'string' && kitInput.trim()) {
+    activeKits = kitInput.split(',').map(k => k.toLowerCase().trim()).filter(k => STRATEGY_TYPE_VALIDATION_SPECS[k]);
+  }
+
+  let kitSpanMult = 1.0;
+  let kitOosModifier = 0.0;
+  let kitMinTradesMult = 1.0;
+  let kitDecayMult = 1.0;
+  let kitEvoRatioDelta = 0;
+  const kitRationales = [];
+
+  if (activeKits.length > 0) {
+    let sumSpan = 0, sumOos = 0, sumTrades = 0, sumDecay = 0, sumEvo = 0;
+    for (const k of activeKits) {
+      const spec = STRATEGY_TYPE_VALIDATION_SPECS[k];
+      sumSpan += spec.spanMultiplier || 1.0;
+      sumOos += spec.oosRatioModifier || 0.0;
+      sumTrades += spec.minTradesModifier || 1.0;
+      sumDecay += spec.decayModifier || 1.0;
+      sumEvo += spec.evoInSampleRatioModifier || 0;
+      kitRationales.push(`Arquetipo ${spec.label}: ${spec.rationale}`);
+    }
+    kitSpanMult = sumSpan / activeKits.length;
+    kitOosModifier = sumOos / activeKits.length;
+    kitMinTradesMult = sumTrades / activeKits.length;
+    kitDecayMult = sumDecay / activeKits.length;
+    kitEvoRatioDelta = Math.round(sumEvo / activeKits.length);
+  }
+
+  // 2. Duración del Span Total (en meses)
+  let spanMult = (assetSpec.spanMultiplier || 1.0) * (stratSpec.spanModifier || 1.0) * kitSpanMult;
   if (objSpec.spanMultiplier) spanMult *= objSpec.spanMultiplier;
 
-  // Modulador de dirección: en índices, SHORT requiere mayor filtrado y cuidado
+  // Modulador de dirección según arquetipo de activo
   let dirNote = null;
   if (assetType === 'index') {
     if (direction === 'short') {
-      dirNote = 'Dirección SHORT en índice bursátil: dado el sesgo secular alcista, los shorts son operaciones tácticas de retroceso rápido. El IIS debe comprobar que la rentabilidad no dependa de un único mes de pánico.';
-      spanMult *= 1.1; // Se amplía ligeramente para capturar suficientes episodios correctivos
+      dirNote = 'Dirección SHORT en índice bursátil: dado el sesgo secular alcista (Equity Risk Premium), los shorts son operaciones tácticas de retroceso rápido. El IIS debe comprobar que la rentabilidad no dependa de un único mes de pánico.';
+      spanMult *= 1.10;
     } else if (direction === 'long') {
-      dirNote = 'Dirección LONG en índice bursátil: alineado con la prima de riesgo estructural. El IIS debe contener una fase de contracción profunda para validar filtros anti-crash.';
+      dirNote = 'Dirección LONG en índice bursátil: alineado con la deriva alcista estructural. El IIS debe contener una fase de contracción profunda (ej. Bear market 2022) para validar filtros anti-crash.';
+    } else {
+      dirNote = 'Dirección BOTH en índice bursátil: combina compras pro-deriva con coberturas cortas. El IIS debe auditar que las operaciones cortas no canibalicen el rendimiento alcista.';
+    }
+  } else if (assetType === 'crypto') {
+    if (direction === 'short') {
+      dirNote = 'Dirección SHORT en criptoactivos: alto riesgo asimétrico. Los criptoactivos sufren rallies parabólicos e incurren en tasas de financiamiento desfavorables. Requiere un IIS que cruce tanto mercados bajistas como fases de consolidación, verificando que no sufra liquidaciones en expansiones.';
+      spanMult *= 1.15;
+    } else if (direction === 'long') {
+      dirNote = 'Dirección LONG en criptoactivos: aprovecha el crecimiento de adopción estructural. El IIS debe cruzar un ciclo de Criptoinvierno (-70% a -85%) para demostrar que el edge genera alfa y no es simple exposición a la beta alcista.';
+    } else {
+      dirNote = 'Dirección BOTH en criptoactivos: balance bidireccional. Requiere verificar que la rama corta se inactive o restrinja durante impulsos parabólicos post-halving.';
+    }
+  } else if (assetType === 'commodity') {
+    if (direction === 'long') {
+      dirNote = 'Dirección LONG en materias primas: beneficio de cobertura ante inflación y shocks de oferta. El IIS debe atravesar fases prolongadas de deflación y compresión de precios.';
+    } else if (direction === 'short') {
+      dirNote = 'Dirección SHORT en materias primas: operaciones contra-estacionales o de reversión a costos de producción. Requiere stops estrictos para protegerse de saltos abruptos por eventos geopolíticos.';
+      spanMult *= 1.05;
+    } else {
+      dirNote = 'Dirección BOTH en materias primas: valida el comportamiento tanto en superciclos de materias primas como en periodos de sobreoferta y compresión.';
+    }
+  } else if (assetType === 'forex_major' || assetType === 'forex_minor') {
+    if (direction === 'both') {
+      dirNote = 'Dirección BOTH en Forex: paridades macroeconómicas relativas de suma cero. Se valida que ambas direcciones aporten valor sin que los costes de spread y rollover degraden el balance.';
+    } else {
+      dirNote = `Dirección ${direction.toUpperCase()} en Forex: expuesta al diferencial de tasas de interés (Carry Trade) del par. El IIS debe verificar si el sesgo sobrevive a cambios de política monetaria.`;
     }
   }
 
   let totalMonths = tfSpec.idealSpanMonths * spanMult;
   totalMonths = Math.max(tfSpec.minSpanMonths, Math.min(tfSpec.maxSpanMonths * 1.3, totalMonths));
 
-  // 2. Proporción de OOS
-  let effectiveOosRatio = tfSpec.oosRatio + (objSpec.oosRatioModifier || 0);
-  effectiveOosRatio = Math.max(0.12, Math.min(0.35, effectiveOosRatio));
+  // 3. Proporción de OOS
+  let effectiveOosRatio = tfSpec.oosRatio + (objSpec.oosRatioModifier || 0) + kitOosModifier;
+  effectiveOosRatio = Math.max(0.10, Math.min(0.38, effectiveOosRatio));
 
   let oosMonths = totalMonths * effectiveOosRatio;
   if (objSpec.maxOosMonths) oosMonths = Math.min(objSpec.maxOosMonths, oosMonths);
@@ -419,15 +586,14 @@ export function computeValidationRanges(opts = {}) {
   if (objSpec.maxOosMonths) oosMonths = Math.min(objSpec.maxOosMonths, oosMonths);
   const iisMonths = totalMonths - oosMonths;
 
-  // 3. Resolución de Fechas Ancla (SQX format: YYYY.MM.DD)
-  // Ancla por defecto: fecha de referencia actual / del proyecto (2026.09.24 o fecha actual)
+  // 4. Resolución de Fechas Ancla (SQX format: YYYY.MM.DD)
   let dEnd = opts.anchorDate ? parseSqxDate(opts.anchorDate) : null;
   if (!dEnd) {
     if (opts.dataSpan && opts.dataSpan.last) {
-      dEnd = new Date(opts.dataSpan.last);
-    } else {
-      // Default de la plataforma: 2026.09.24 (fecha canónica del pipeline SQX)
-      dEnd = new Date(Date.UTC(2026, 8, 24)); // Septiembre 24, 2026
+      dEnd = parseSqxDate(opts.dataSpan.last);
+    }
+    if (!dEnd) {
+      dEnd = new Date(Date.UTC(2026, 8, 24)); // Septiembre 24, 2026 (fecha canónica del pipeline SQX)
     }
   }
 
@@ -449,15 +615,26 @@ export function computeValidationRanges(opts = {}) {
   const iisPct = parseFloat((100 * (1 - (oosDays / totalDays))).toFixed(1));
   const oosPct = parseFloat((100 * (oosDays / totalDays)).toFixed(1));
 
-  // 4. Estimaciones Métricas
-  const estimatedBars = Math.round(totalDays * tfSpec.barsPerDay * (assetType === 'index' || assetType === 'stock' ? 0.35 : 0.95));
-  const estimatedTrades = Math.max(tfSpec.minTradesRecommended, Math.round((totalMonths / 12) * tfSpec.expectedTradesPerYear));
+  // 5. Estimaciones Métricas por Calendario de Mercado
+  const sessionFraction =
+    assetType === 'crypto' ? 1.0 :
+    assetType === 'forex_major' || assetType === 'forex_minor' ? 0.71 :
+    assetType === 'commodity' ? 0.67 :
+    assetType === 'index' ? 0.45 :
+    0.19; // stock
+  const estimatedBars = Math.round(totalDays * tfSpec.barsPerDay * sessionFraction);
+  const estimatedTrades = Math.max(
+    Math.round(tfSpec.minTradesRecommended * kitMinTradesMult),
+    Math.round((totalMonths / 12) * tfSpec.expectedTradesPerYear * kitMinTradesMult)
+  );
+  const decayHorizonMonths = parseFloat((tfSpec.decayHorizonMonths * kitDecayMult).toFixed(1));
+  const evoInSampleRatio = Math.min(85, Math.max(40, (objSpec.evoInSampleRatio || tfSpec.evoInSampleRatio) + kitEvoRatioDelta));
 
-  // 5. XML de Salida para SQX AlgoWizard / Custom Projects
+  // 6. XML de Salida para SQX AlgoWizard / Custom Projects
   const sqxXml = `<OutOfSample showGraph="true">\n  <Range dateFrom="${isFromString}" dateTo="${isToString}" type="isv" />\n  <Range dateFrom="${oosFromString}" dateTo="${oosToString}" />\n</OutOfSample>`;
-  const sqxSetupXml = `<Setup dateFrom="${isFromString}" dateTo="${oosToString}" testPrecision="${tfSpec.recommendedSqxPrecision === 'Tick' ? 0 : 1}" session="No Session">\n  <Chart symbol="${sym}" timeframe="${tfKey}" />\n</OutOfSample>`;
+  const sqxSetupXml = `<Setup dateFrom="${isFromString}" dateTo="${oosToString}" testPrecision="${tfSpec.recommendedSqxPrecision === 'Tick' ? 0 : 1}" session="No Session">\n  <Chart symbol="${sym}" timeframe="${tfKey}" />\n</Setup>`;
 
-  // 6. Racionalidad Detallada
+  // 7. Racionalidad Detallada
   const rationales = [
     `Temporalidad ${tfKey}: ${tfSpec.tfRationale}`,
     `Arquetipo ${assetType.toUpperCase()} (${sym}): ${assetSpec.cycleDescription} ${assetSpec.regimeRequirement}`,
@@ -465,12 +642,15 @@ export function computeValidationRanges(opts = {}) {
     `Partición matemática: ${iisMonths.toFixed(1)} meses IIS (${iisPct}%) para evolución genética + ${oosMonths.toFixed(1)} meses OOS (${oosPct}%) para validación ciega de degradación.`,
   ];
   if (dirNote) rationales.push(dirNote);
+  if (kitRationales.length > 0) rationales.push(...kitRationales);
 
   return {
     symbol: sym,
     timeframe: tfKey,
     direction,
     strategyMode,
+    strategyType: activeKits.join(',') || null,
+    activeKits,
     objective: objectiveKey,
     objectiveLabel: objSpec.label,
     assetType,
@@ -489,7 +669,7 @@ export function computeValidationRanges(opts = {}) {
       days: iisDays,
       pct: iisPct,
       type: 'isv',
-      evoInSampleRatio: objSpec.evoInSampleRatio || tfSpec.evoInSampleRatio,
+      evoInSampleRatio,
       description: 'Espacio de construcción y calibración genética de bloques. SQX evoluciona sobre este bloque con validación interna.',
     },
     oos: {
@@ -505,14 +685,14 @@ export function computeValidationRanges(opts = {}) {
     metrics: {
       estimatedBars,
       barsPerDay: tfSpec.barsPerDay,
-      minTradesRecommended: tfSpec.minTradesRecommended,
+      minTradesRecommended: Math.round(tfSpec.minTradesRecommended * kitMinTradesMult),
       estimatedTrades,
       stagnationMaxDays: tfSpec.stagnationMaxDays,
       recommendedSqxPrecision: tfSpec.recommendedSqxPrecision,
       recommendedPrecision: tfSpec.recommendedSqxPrecision,
       wfmRuns: tfSpec.wfmRuns,
       wfmOosPct: tfSpec.wfmOosPct,
-      decayHorizonMonths: tfSpec.decayHorizonMonths,
+      decayHorizonMonths,
     },
     rationales,
     sqxXml,
