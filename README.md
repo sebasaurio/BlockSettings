@@ -1,131 +1,108 @@
-# Block Settings Generator — Block Constructor
+# Block Settings Generator
 
-Herramienta standalone (HTML + Vue 3) que calibra los rangos de los bloques del
-**StrategyQuant X AlgoWizard** (`*.sqb`) según el símbolo y timeframe, y produce
-un `.sqb` parcheado listo para importarlo en SQX.
+**English** | [Español](README.es.md)
 
-## Contenido
+[![Live demo](https://img.shields.io/badge/Live%20demo-blocksettings.vercel.app-000?style=flat-square&logo=vercel&logoColor=white)](https://blocksettings.vercel.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-| Archivo | Propósito |
+A standalone web tool (single HTML page + Vue 3) that calibrates **StrategyQuant X AlgoWizard** block ranges (`*.sqb`) for a given symbol and timeframe, and outputs a patched `.sqb` ready to import into SQX.
+
+It is also exposed as a serverless HTTP API on Vercel, intended for AI agents, CLIs and pipelines that need to generate calibrated `.sqb` files without opening a browser.
+
+**Live demo**: https://blocksettings.vercel.app
+
+---
+
+## Repository contents
+
+| Path | Purpose |
 |---|---|
-| `BlockSettings.html` | Aplicación principal. Doble clic para abrir en el navegador. |
-| `BlockSettings.zip`   | Plantilla de `config.xml` con todos los bloques de SQX. El HTML lo lee, parchea y reempaqueta. |
-| `extracted/config.xml` | XML original extraído del zip (referencia, 21k líneas, 546 bloques). |
-| `extracted/USDJPY_M15_patched.xml` | Ejemplo de salida parcheada (USDJPY M15). |
-| `docs/RANGOS_CALIBRACION.md` | Referencia de fórmulas: power-law, tfMult, volMult, VWAP, steps y constrainers. |
-| `docs/RANGOS_VALIDACION_IIS_OOS.md` | Partición cuantitativa de validación y testeo: IIS vs OOS adaptativo (TF, activo, dirección, filosofía). |
-| `docs/INDICATORS.md` | Schema de la tabla declarativa `INDICATORS` (qué bloque parchea qué parámetro). |
-| `api/` | **Bundles autocontenidos** de las Vercel Functions (generados, ver sección "API HTTP"). |
-| `src/` | Código fuente de las Vercel Functions (`src/api/` + `src/lib/`, no se despliega). |
-| `tools/` | Scripts de build (`build-dist.mjs`, `build-api.mjs`, `sqb.mjs`). |
-| `tests/` | Suite Node de tests (ver sección "Validación" abajo). |
+| `index.html` | Main application. Open it directly in a browser. |
+| `bsg-styles.css` | Application styles. |
+| `BlockSettings.zip` | Template `config.xml` containing all SQX blocks. The app reads, patches and repackages it. |
+| `extracted/config.xml` | Original XML extracted from the ZIP (reference, ~21k lines, 546 blocks). |
+| `extracted/USDJPY_M15_patched.xml` | Example patched output (USDJPY M15). |
+| `data/bsg-core/` + `data/bsg-data.mjs` | Single source of truth for calibration logic (ESM modules) and block catalog. |
+| `data/dist/bsg-core.js` | Browser bundle generated from `data/bsg-core/`. |
+| `docs/RANGOS_CALIBRACION.md` | Formula reference: power-law, `tfMult`, `volMult`, VWAP, steps and constrainers. |
+| `docs/RANGOS_VALIDACION_IIS_OOS.md` | Quantitative validation partitioning: adaptive IIS vs OOS by timeframe, asset, direction and philosophy. |
+| `docs/INDICATORS.md` | Schema of the declarative `INDICATORS` table (which block patches which parameter). |
+| `docs/SQX_INSTRUMENT_MAPPING.md` | Symbol / instrument mapping notes for SQX. |
+| `src/api/` + `src/lib/` | Source for the Vercel Functions (bundled into `api/`). |
+| `api/` | **Self-contained bundles** deployed as Vercel Functions (generated). |
+| `tools/` | Build scripts (`build-dist.mjs`, `build-api.mjs`, `sqb.mjs`). |
+| `tests/` | Node test suite. |
 
-> 🤖 **Para IAs (y cualquier mantenedor):** antes de tocar la lógica de
-> calibración, leer [`docs/RANGOS_CALIBRACION.md`](docs/RANGOS_CALIBRACION.md)
-> (fórmulas de rangos, escalas y cálculos) y [`docs/INDICATORS.md`](docs/INDICATORS.md)
-> (catálogo de bloques). La lógica vive en **una sola fuente**: `data/bsg-core/`
-> (módulos ESM) + `data/bsg-data.mjs` (catálogo). El browser consume el bundle
-> generado `data/dist/bsg-core.js` — tras cualquier cambio ejecutar
-> `node tools/build-dist.mjs` y validar con `node tests/test_core_parity.mjs`.
-> Si cambia la salida, se regenera el canonical con
-> `node tests/regression_patched_xml.mjs --update`.
+> 🤖 **For AI agents and maintainers:** before changing calibration logic, read `docs/RANGOS_CALIBRACION.md` and `docs/INDICATORS.md`. The logic has **one source**: `data/bsg-core/` + `data/bsg-data.mjs`. The browser uses the generated `data/dist/bsg-core.js`; after any change run `node tools/build-dist.mjs` and validate with `node tests/test_core_parity.mjs`. If the output changes intentionally, regenerate the canonical file with `node tests/regression_patched_xml.mjs --update`.
 
-## Símbolos disponibles (83 en total)
+---
 
-| Categoría | # | Tipo | Mapeo Yahoo |
+## Quick start
+
+1. Open `index.html` in any modern browser (Chrome, Edge, Firefox). No web server is required; if your browser blocks the local `fetch('./BlockSettings.zip')` on `file://`, use the **Load BlockSettings.zip manually** fallback or serve the folder with any static server.
+2. Choose a **category and symbol** (Forex Majors, Forex Minors, Futures, Crypto, CFD Indices, Commodities, Stocks).
+3. Choose a **timeframe** (M1, M5, M15, M30, H1, H4, D1, W1). `tfMult` scales the base periods.
+4. Choose the **historical data window** (interval: 1d / 1wk / 1mo · period: 2y / 5y / 10y / max). Default is **1d / 5y**; annualization adapts automatically (1d ▸ √252, 1wk ▸ √52, 1mo ▸ √12).
+5. Choose a **strategy mode** (Scalping / Day / Swing / Position). Each mode applies a power-law scale to base periods (`period = base × effMult^exp`). For USDJPY M15:
+   - **Scalping** (0.5×): CCI 6–22, RSI 7–17, MA 5–40
+   - **Day** (1.0×): CCI 8–28, RSI 9–21, MA 8–60
+   - **Swing** (1.8×): CCI 10–34, RSI 11–25, MA 11–85
+   - **Position** (3.0×): CCI 12–41, RSI 13–29, MA 15–116
+
+   The effective multiplier is shown as `effMult = tfMult × strategyMult`.
+6. *(Optional)* Pick an **indicator kit** (All / Trend Following / Mean Reversion / Breakout / Volatility) to patch only a subset of blocks. Default: All.
+7. Click **🔍 Calculate Ranges**. The app queries Yahoo Finance for the chosen parameters and adjusts `volMult`.
+8. Check the **volatility regime badge**: below P25 (low), P25–P75 (normal) or above P75 (high).
+9. *(Optional)* Enable **Compare with default** to see the original `BlockSettings.zip` values side by side with the calibrated ones; changed values are highlighted.
+10. Review the calibrated table, then click **⬇ Download calibrated .sqb**. The file is named `BlockSettings_<SYM>_<TF>_<strategy>[_<kit>].sqb` (e.g. `BlockSettings_USDJPY_M15_swing_reversion.sqb`).
+11. **Import into SQX**: AlgoWizard → *Blocks* → *Import* → select the `.sqb`.
+
+The **Validation (IIS/OOS)** tab computes quantitative in-sample/out-of-sample partitions adapted to timeframe, asset type, strategy mode and direction, and uses dynamic Parquet date-span helpers to suggest realistic date ranges. See `docs/RANGOS_VALIDACION_IIS_OOS.md` for the methodology. The **Restore defaults** button downloads the unmodified `BlockSettings.zip`.
+
+### When to change the Yahoo interval
+
+| Case | Setting |
+|---|---|
+| Standard SQX builder calibration | `1d / 5y` (default) |
+| Long timeframes (D1, W1) on indices/commodities | `1wk / 10y` — captures multi-year cycles |
+| Recent crypto (post-2020) | `1d / 2y` — pre-2020 history is irrelevant |
+| Ultra-long-term analysis (forex majors) | `1mo / max` — decades of history, very stable |
+| Intraday M1–M5 | `1d / 5y` — daily volatility maps correctly |
+
+---
+
+## Supported symbols (83 total)
+
+| Category | # | Type | Yahoo mapping |
 |---|---:|---|---|
-| Forex Majors | 7 | forex_major | `=X` |
-| Forex Menores | 17 | forex_minor | `=X` |
-| Futuros | 19 | index/commodity/forex_minor | `=F` |
-| Crypto | 6 | crypto | `-USD` |
-| Índices CFD | 11 | index | `^TICKER` |
-| Materias Primas | 8 | commodity | `=F` (futuros) |
-| Acciones | 15 | stock | ticker sin sufijo |
+| Forex Majors | 7 | `forex_major` | `=X` |
+| Forex Minors | 17 | `forex_minor` | `=X` |
+| Futures | 19 | `index` / `commodity` / `forex_minor` | `=F` |
+| Crypto | 6 | `crypto` | `-USD` |
+| CFD Indices | 11 | `index` | `^TICKER` |
+| Commodities | 8 | `commodity` | `=F` (futures) |
+| Stocks | 15 | `stock` | ticker without suffix |
 
-**Forex Menores nuevos (9)**: NZDCAD, NZDCHF, NZDJPY, AUDJPY, AUDCHF, CADCHF, EURCAD, EURNZD, GBPCAD.
-**Futuros nuevos (8)**: 6B (GBP), 6E (EUR), 6J (JPY), 6A (AUD), 6C (CAD) — currency futures, se clasifican como `forex_minor`; HG (Copper), PL (Platinum), PA (Palladium) — commodities.
-**Índices CFD nuevos (4)**: AUS200 (^AXJO), ESP35 (^IBEX), HK50 (^HSI), EUSTX50 (^STOXX50E).
-**Materias Primas nuevas (3)**: XPDUSD (Palladium), XPTUSD (Platinum), XCUUSD (Copper).
-**Acciones nuevas (8)**: NFLX, AMD, JPM, V, JNJ, KO, DIS, INTC.
+Highlights: 9 new forex minors (NZDCAD, NZDCHF, NZDJPY, AUDJPY, AUDCHF, CADCHF, EURCAD, EURNZD, GBPCAD); 8 new futures (6B, 6E, 6J, 6A, 6C currency futures classified as `forex_minor`, plus HG, PL, PA commodities); 4 new CFD indices (AUS200, ESP35, HK50, EUSTX50); 3 new commodities (XPDUSD, XPTUSD, XCUUSD); 8 new stocks (NFLX, AMD, JPM, V, JNJ, KO, DIS, INTC).
 
-Los currency futures (6B/6E/6J/6A/6C) usan el multiplicador de **forex_minor** (volMult=1.20) en vez de index, porque representan pares de divisas en formato futuros.
+Currency futures (6B/6E/6J/6A/6C) use the **forex_minor** multiplier (`volMult=1.20`) because they represent currency pairs in futures format.
 
-## Cómo usar
+---
 
-1. **Abre `BlockSettings.html`** en cualquier navegador moderno (Chrome, Edge, Firefox).
-   No requiere servidor web — funciona con `file://` directamente.
-2. **Selecciona categoría y símbolo** (Forex Majors, Forex Menores, Futuros,
-   Crypto, Índices CFD, Materias Primas, Acciones).
-3. **Selecciona timeframe** (M1, M5, M15, M30, H1, H4, D1, W1). El multiplicador
-   temporal (`tfMult`) escala los periodos base.
-4. **Selecciona datos históricos** (Intervalo: 1d / 1wk / 1mo · Periodo: 2y / 5y / 10y / max).
-   Por defecto **1d / 5y** — es el estándar académico y se alinea con la frecuencia
-   que usa SQX internamente. La anualización se ajusta automáticamente:
-   `1d → √252`, `1wk → √52`, `1mo → √12`.
-5. **Selecciona modo de estrategia** (Scalping / Day / Swing / Position). Cada modo
-   aplica una escala power-law sobre los periodos base (`period = base × effMult^exp`,
-   con `exp` por familia de indicador — ver "Multiplicadores" abajo). Ejemplo con USDJPY M15:
-   - **Scalping** (0.5×): CCI 6-22, RSI 7-17, MA 5-40
-   - **Day** (1.0×): CCI 8-28, RSI 9-21, MA 8-60
-   - **Swing** (1.8×): CCI 10-34, RSI 11-25, MA 11-85
-   - **Position** (3.0×): CCI 12-41, RSI 13-29, MA 15-116
+## How patching works
 
-   El multiplicador efectivo se muestra en las stats: `effMult = tfMult × strategyMult`.
-6. **(Opcional) Selecciona un kit de indicadores** (Todos / Trend Following / Mean
-   Reversion / Breakout / Volatility). Cada kit filtra los bloques a parchear,
-   útil si solo operas con un subconjunto. Por defecto "Todos".
-7. **Pulsa "🔍 Calcular Rangos"**. La herramienta consulta Yahoo Finance con los
-   parámetros elegidos y ajusta el multiplicador de volatilidad (`volMult`).
-8. **Revisa el badge de régimen de volatilidad** en el banner: indica si la vol
-   actual está por debajo del P25 (baja), entre P25-P75 (normal), o por encima
-   del P75 (alta) del histórico.
-9. **(Opcional) Activa "◉ Comparar con default"** en la cabecera de la tabla
-   para ver los valores originales del BlockSettings.zip lado a lado con los
-   calibrados. Los valores que cambiaron se resaltan en amarillo. Útil para
-   auditar exactamente qué se modificó antes de importar en SQX.
-5. **Revisa la tabla** con los rangos calibrados por indicador y parámetro.
-6. **Pulsa "⬇ Descargar .sqb calibrado"** para obtener el archivo modificado.
-   Se descarga como `BlockSettings_<SYM>_<TF>_<strategy>[_<kit>].sqb` (ej: `BlockSettings_USDJPY_M15_swing_reversion.sqb`).
-7. **Importa en SQX**: en el AlgoWizard → *Blocks* → *Import* → selecciona el `.sqb`.
+`BlockSettings.zip` contains a single `config.xml` with every block in the SQX catalog. Each block has `<Param key="#Period#" .../>` (or another placeholder such as `#Fast#` or `#KPeriod#`) with `minValue`, `maxValue` and `step` attributes.
 
-### Cuándo cambiar el intervalo Yahoo
+1. The app fetches `./BlockSettings.zip`.
+2. It decompresses the ZIP in memory using native `DecompressionStream`.
+3. `computeRanges(...)` calculates ranges with a power-law scale per indicator family and rounds to the step.
+4. `buildPatchList(ranges)` generates the patch list (57 rules covering 332 block keys, ~1250 block-key/param-key pairs).
+5. `applyPatchesToXml(xml, patches)` locates each block and parameter and replaces `minValue`/`maxValue`/`step`.
+6. The app repackages the ZIP (raw deflate) and downloads it.
 
-| Caso | Configuración |
-|---|---|
-| Calibración estándar para SQX builder | `1d / 5y` (default) |
-| Timeframes largos (D1, W1) en índices/commodities | `1wk / 10y` — captura ciclos multi-anuales |
-| Crypto reciente (post-2020) | `1d / 2y` — el histórico pre-2020 es irrelevante |
-| Análisis ultra-largo plazo (forex majors) | `1mo / max` — décadas de historia, ultra-estable |
-| Timeframes M1-M5 intraday | `1d / 5y` — la vol diaria se traduce correctamente al multiplicador |
+### Base calibration ranges (day / M15 anchor)
 
-> 💡 El botón "⬇ Restaurar por defecto" descarga el `BlockSettings.zip` sin
-> modificar, por si quieres volver al estado original.
-
-## Cómo funciona el parcheo
-
-`BlockSettings.zip` contiene un único archivo `config.xml` con todos los bloques
-del catálogo de SQX. Cada bloque tiene `<Param key="#Period#" .../>` (u otro
-placeholder como `#Fast#`, `#KPeriod#`, etc.) con atributos
-`minValue="..."`/`maxValue="..."`/`step="..."`.
-
-El HTML:
-
-1. **Descarga el zip** vía `fetch('./BlockSettings.zip')`.
-2. **Lo descomprime en memoria** (raw deflate con `DecompressionStream`).
-3. **Calcula rangos** en `computeRanges(tfMins, assetType, dailyVol)` con
-   escala power-law por familia (`period = base × effMult^exp`) y redondeo
-   a step.
-4. **Genera la patch list** en `buildPatchList(ranges)`: 57 reglas que cubren
-   332 keys de bloque.
-5. **Aplica los parches** con `applyPatchesToXml(xml, patches)`:
-   - Regex `<Block key="..." ...>...</Block>` para localizar el bloque.
-   - Regex `<Param key="#Period#" .../>` para localizar el param dentro.
-   - Reemplaza `minValue`/`maxValue`/`step` con los valores calculados.
-6. **Reempaqueta el zip** (raw deflate + LFH + CD + EOCD) y descarga.
-
-## Calibración de indicadores (rangos M15 por defecto)
-
-| Indicador | Parámetro | Min | Max | Step |
+| Indicator | Parameter | Min | Max | Step |
 |---|---|---:|---:|---:|
 | CCI | Period | 8 | 28 | 1 |
 | CCI | Level | -140 | 140 | 5 |
@@ -153,132 +130,88 @@ El HTML:
 | SchaffTrendCycle | Stoch Period | 8 | 14 | 1 |
 | LaguerreRSI | Gamma | 0.1 | 0.9 | 0.05 |
 
-> Nota: la tabla muestra el ancla **day/M15** para forex_major. VWAP depende
-> de la sesión del tipo de activo (1440 min forex/crypto, 390 equities,
-> 1380 commodities): para equities M15 sigue siendo 13-52.
+The table is the **day/M15** anchor for `forex_major`. VWAP depends on the asset session (1440 min forex/crypto, 390 equities, 1380 commodities); for M15 equities it stays 13–52. Total: **57 patches** over **332 block keys**, ~1250 `blockKey|paramKey` parameters updated per download.
 
-Total: **57 patches** sobre **332 block keys** — ~1250 params
-(`blockKey|paramKey`) actualizados por descarga.
+---
 
-## Multiplicadores
+## Multipliers
 
-- **tfMult** (por timeframe): M1=0.45, M5=0.72, M15=1.00, M30=1.28, H1=1.65,
-  H4=2.6, D1=3.2, W1=5.0.
-- **volMult** (por tipo de activo): forex_major=1.0, forex_minor=1.2,
-  index=1.5, crypto=2.2, commodity=1.3, stock=1.2.
-- **Ajuste por volatilidad real** (Yahoo Finance): si la `annualVol` de Yahoo
-  difiere de la `BASE_VOL` esperada, se interpola el `volMult` entre 0.5× y 2.5×.
+- **tfMult** (timeframe): M1=0.45, M5=0.72, M15=1.00, M30=1.28, H1=1.65, H4=2.6, D1=3.2, W1=5.0.
+- **volMult** (asset type): `forex_major`=1.0, `forex_minor`=1.2, `index`=1.5, `crypto`=2.2, `commodity`=1.3, `stock`=1.2.
+- **Real volatility adjustment** (Yahoo Finance): when Yahoo's `annualVol` differs from expected `BASE_VOL`, `volMult` is interpolated between 0.5× and 2.5×.
 
-### Escala power-law por familia (desde feat/refinar-rangos-indicadores)
+### Power-law scale by family
 
-Los periodos ya NO escalan linealmente con `effMult`: usan
-`period = base × effMult^exp` con exponente por familia de indicador. Esto
-satura el crecimiento en estrategias largas (position + W1 ya no produce
-RSI 108-252 ni CCI 96-336) y frena la contracción en scalping M1 (ya no
-produce RSI 2-5). El ancla **day/M15 (`effMult=1`) queda idéntica** a los
-defaults clásicos.
+Periods no longer scale linearly with `effMult`; they use `period = base × effMult^exp` per indicator family, which saturates growth on long strategies and prevents excessive contraction on M1 scalping. The **day/M15 anchor (`effMult=1) stays identical** to the classic defaults.
 
-| Exponente | Familias | Efecto en position/W1 |
+| Exponent | Families | Effect at position/W1 |
 |---|---|---|
-| 0.30 | RSI | 9-21 → 20-47 (antes 108-252) |
-| 0.35 | CCI, Stoch K, generic, KAMA ER, WaveTrend channel, STC stoch | 8-28 → 21-72 (antes 96-336) |
-| 0.40 | MACD fast/slow, ADX, Ichimoku, STC fast | 8-16 → 24-47 (antes 96-192) |
-| 0.45 | ATR, KAMA long, WaveTrend avg, STC slow | 10-20 → 34-68 (antes 120-240) |
-| 0.50 | Bollinger period | 15-30 → 58-116 (antes 180-360) |
-| 0.60 | MA (SMA/EMA/TEMA + MA Advanced) | 8-60 → 41-305 (antes 96-720) |
+| 0.30 | RSI | 9–21 ▸ 20–47 (was 108–252) |
+| 0.35 | CCI, Stoch K, generic, KAMA ER, WaveTrend channel, STC stoch | 8–28 ▸ 21–72 (was 96–336) |
+| 0.40 | MACD fast/slow, ADX, Ichimoku, STC fast | 8–16 ▸ 24–47 (was 96–192) |
+| 0.45 | ATR, KAMA long, WaveTrend avg, STC slow | 10–20 ▸ 34–68 (was 120–240) |
+| 0.50 | Bollinger period | 15–30 ▸ 58–116 (was 180–360) |
+| 0.60 | MA (SMA/EMA/TEMA + MA Advanced) | 8–60 ▸ 41–305 (was 96–720) |
 
-- **VWAP**: el periodo se deriva de la sesión de trading **por tipo de
-  activo** — equities/índices 390 min, forex/crypto 1440 min, commodities
-  1380 min — y es independiente del modo de estrategia.
-- **Steps por cardinalidad**: cada rango de periodo entero ajusta su step
-  para mantener ≤ ~60 valores por parámetro (p.ej. swing M15 MA 11-85 pasa
-  de step 1 a step 2). Los parámetros finos (PSAR, BB deviation, Laguerre
-  gamma) conservan su step base.
-- **Constrainer MACD**: la señal (`#Smooth#`) nunca supera el mínimo de la
-  EMA lenta (evita smooth 7-12 con slow 10-18 en scalping M1).
+Additional rules:
+- **VWAP** derives its period from the trading session by asset type (equities/indices 390 min, forex/crypto 1440 min, commodities 1380 min) and does not depend on strategy mode.
+- **Dynamic steps**: integer period ranges adjust their step to keep at most ~60 values per parameter (e.g. swing M15 MA 11–85 moves from step 1 to step 2). Fine-grained parameters (PSAR, BB deviation, Laguerre gamma) keep their base step.
+- **MACD constrainer**: signal (`#Smooth#`) never exceeds the minimum of the slow EMA (avoids smooth 7–12 with slow 10–18 in M1 scalping).
 
-## Validación
+---
 
-La suite completa de tests vive en `tests/`. **Cero dependencias npm** — solo
-Node built-ins. Para correr todos:
+## Validation and tests
+
+Zero npm dependencies for tests — only Node built-ins. Run the full suite:
 
 ```bash
-for f in tests/*.mjs; do node "$f" || break; done
+npm test
 ```
 
-Salida esperada: lista de indicadores con sus rangos parcheados para
-**8 casos** — USDJPY M15, NZDCAD M15, 6E H1, EURUSD H1, BTCUSD H4, HG H4,
-XAUUSD D1, NFLX D1. Cubre todos los tipos de activo (forex_major, forex_minor,
-crypto, commodity, stock) y todos los timeframes (M15 → D1). El caso USDJPY
-M15 se guarda además en `extracted/USDJPY_M15_patched.xml` para inspección.
+Current suite: **75 checks, 0 failures, 22 test suites**, covering 8 representative cases (USDJPY M15, NZDCAD M15, 6E H1, EURUSD H1, BTCUSD H4, HG H4, XAUUSD D1, NFLX D1) across asset types and timeframes (M15 ▸ D1), plus XML patching, constrainers, Yahoo mapping/cache/regime, patch list, indicators metadata, API handlers, core parity, IIS/OOS validation ranges and the byte-for-byte regression canonical.
 
-### Tests incluidos
+Useful individual commands:
 
-| Archivo | Cubre |
+```bash
+node tests/test_validation_ranges.mjs   # IIS/OOS validation partition ranges
+node tests/test_core_parity.mjs        # generated browser bundle ≡ ESM sources
+node tests/test_api_handlers.mjs       # shared pipeline: parse + validate + build + SHA256
+node tests/regression_patched_xml.mjs --update   # regenerate canonical after intentional output changes
+npm run check:parity                   # verify data/dist/bsg-core.js is up to date
+```
+
+---
+
+## Technical notes
+
+- **SQX sentinels**: `minValue="-1000003"` / `maxValue="-1000004"` mean "do not modify". Patching replaces them with real values.
+- **Shift / Chart / ComputedFrom**: structural parameters are not patched.
+- **Rule parameters** (`Stop/Limit Price Levels/Ranges.*`): yes, they are patched (e.g. `Stop/Limit Price Levels.BollingerBands` with its `#Deviation#`).
+- **No server for the UI**: uses native `CompressionStream`/`DecompressionStream`; Vue 3 is the only external library (via CDN).
+- **Privacy**: the only external call is to Yahoo Finance (`query1.finance.yahoo.com` / `query2.finance.yahoo.com`).
+
+---
+
+## HTTP API (Vercel Node.js runtime)
+
+Calibration is also available as serverless endpoints for AI agents, CLIs and pipelines. Endpoints accept `GET` (query string) or `POST` (JSON) and have open CORS.
+
+### Build architecture (esbuild pre-bundle)
+
+Vercel deploys every file under `api/` as a function, and Node.js functions without a framework do not bundle shared `.mjs` modules. To avoid `ERR_MODULE_NOT_FOUND` and broken handler signatures, each function is **pre-bundled into a self-contained file**:
+
+| Path | Contents |
 |---|---|
-| `tests/validate_patcher.mjs` | Calibrador en 8 casos representativos; genera `extracted/USDJPY_M15_patched.xml`. |
-| `tests/test_xml_patcher.mjs` | Cross-check del parcheo XML (5 patches representativos). |
-| `tests/test_constrainers.mjs` | Dynamic step y constrainers bajo effMult=1.0/3.0/1.65. |
-| `tests/regression_patched_xml.mjs` | **E2E**: recalcula USDJPY M15 y compara byte-a-byte contra el committed. Falla si el calibrador deriva. |
-| `tests/test_yahoo_sym.mjs` | `toYahooSym()` y `classifySym()` — todos los tipos de activo + edge cases. |
-| `tests/test_vol_regime.mjs` | `computeVolRegime()` — low / normal / high / null. |
-| `tests/test_yahoo_cache.mjs` | Cache de Yahoo: round-trip, TTL, trim a 50, JSON corrupto. |
-| `tests/test_build_patch_list.mjs` | 57 patches / 332 block keys (regresión canónica), shape, kits. |
-| `tests/test_resolve_range.mjs` | String paths, function specs, pass-through, null `r`. |
-| `tests/test_constrainers_edge.mjs` | effMult=4/10/16, threshold 2.5, todos los asset types, safety net. |
-| `tests/test_indicators_meta.mjs` | Cada indicador referencia bloques que existen en `config.xml` (detecta bloques rotos). |
-| `tests/test_sentinel_fmt.mjs` | `SENTINEL_VALS` y `fmtDefVal()`. |
+| `src/api/*.js` | Source functions (imports via `@core`/`@lib` aliases) |
+| `src/lib/*.mjs` | Shared helpers (pipeline, template, http) |
+| `api/*.js` | **Generated bundles** deployed by Vercel |
+| `tools/build-api.mjs` | Bundles `src/api/` ▸ `api/` with esbuild |
 
-Ver `tests/README.md` para detalle completo.
-
-## Notas técnicas
-
-- **Sentinales SQX**: `minValue="-1000003"` / `maxValue="-1000004"` significan
-  "no modificar" en SQX. El parcheo los reemplaza por valores reales.
-- **Shift/Chart/ComputedFrom**: no se parchean (params estructurales).
-- **Params de reglas (`Stop/Limit Price Levels/Ranges.*`)**: sí se parchean
-  (ej. `Stop/Limit Price Levels.BollingerBands` con su `#Deviation#`).
-- **Sin servidor**: usa `CompressionStream`/`DecompressionStream` nativos del
-  navegador; no necesita librería externa más allá de Vue 3 (vía CDN).
-- **Privacidad**: la única llamada externa es a Yahoo Finance (dominio
-  `query1.finance.yahoo.com` / `query2.finance.yahoo.com`).
-
-## API HTTP (Vercel Node.js runtime)
-
-Además de la UI, la lógica de calibración está expuesta como endpoints
-serverless en Vercel Node.js runtime. Pensados para IAs, CLIs, y pipelines que
-necesitan producir `.sqb` sin abrir el navegador.
-
-Los endpoints aceptan `GET` (query string) o `POST` (JSON). CORS abierto
-para que cualquier origen pueda llamarlos. Se firman con
-`export const config = { runtime: 'nodejs' }` y usan la firma Web
-`export default { fetch(request) { ... } }` (devolviendo un `Response`).
-
-### Arquitectura de build (pre-bundle con esbuild)
-
-Vercel despliega como función **todo** archivo bajo `api/`, y las funciones
-Node.js sin framework no empaquetan los módulos `.mjs` compartidos
-(`data/bsg-core.mjs`, `api/lib/*`). Para evitar el error
-`ERR_MODULE_NOT_FOUND` y los handlers que cuelgan (firma `(req, res)` que
-ignora el `Response`), cada función se **pre-bundlea a un archivo
-autocontenido**:
-
-| Ruta | Contenido |
-|---|---|
-| `src/api/*.js` | Código fuente de las funciones (imports con aliases `@core`/`@lib`) |
-| `src/lib/*.mjs` | Helpers compartidos (pipeline, template, http) |
-| `api/*.js` | **Bundles generados** (autocontenidos) que Vercel despliega |
-| `tools/build-api.mjs` | Script que bundlea `src/api/` → `api/` con esbuild |
-
-**Para cambiar una función:** editá `src/api/*.js`, corré
-`node tools/build-api.mjs` y commiteá los bundles de `api/`. (`src/` y
-`tools/` están excluidos del deploy vía `.vercelignore`.)
+To change an endpoint, edit `src/api/*.js`, run `node tools/build-api.mjs` and commit the bundles in `api/`. (`src/` and `tools/` are excluded from deploy via `.vercelignore`.)
 
 ### `POST /api/calibrate`
 
-Devuelve el `.sqb` parcheado como `application/zip`. Mismo input que la UI.
-
-**Body (JSON):**
+Returns the patched `.sqb` as `application/zip`. Same input as the UI.
 
 ```json
 {
@@ -290,35 +223,17 @@ Devuelve el `.sqb` parcheado como `application/zip`. Mismo input que la UI.
 }
 ```
 
-| Campo | Tipo | Default | Notas |
+| Field | Type | Default | Notes |
 |---|---|---|---|
-| `sym` | string | — | requerido. Ej: `EURUSD`, `BTCUSD`, `NQ`, `XAUUSD` |
-| `tf` | string | — | requerido. Uno de: `M1`, `M5`, `M15`, `M30`, `H1`, `H4`, `D1`, `W1` |
-| `strategy` | string | `day` | Uno de: `scalping`, `day`, `swing`, `position` |
-| `kit` | string \| string[] | `all` | Uno o varios de: `trend`, `reversion`, `breakout`, `volatility` |
-| `dailyVol` | number | — | Vol diaria realizada (opcional, sin ella usa `BASE_VOL`) |
-| `interval` | string | — | Solo referencia — el endpoint NO llama a Yahoo |
-| `period` | string | — | Solo referencia — el endpoint NO llama a Yahoo |
+| `sym` | string | — | Required. E.g. `EURUSD`, `BTCUSD`, `NQ`, `XAUUSD` |
+| `tf` | string | — | Required. `M1`, `M5`, `M15`, `M30`, `H1`, `H4`, `D1`, `W1` |
+| `strategy` | string | `day` | `scalping`, `day`, `swing`, `position` |
+| `kit` | string \| string[] | `all` | One or more of `trend`, `reversion`, `breakout`, `volatility` |
+| `dailyVol` | number | — | Realized daily volatility (optional; uses `BASE_VOL` if omitted) |
+| `interval` | string | — | Reference only — the endpoint does not call Yahoo |
+| `period` | string | — | Reference only — the endpoint does not call Yahoo |
 
-**Headers de respuesta:**
-
-| Header | Ejemplo | Significado |
-|---|---|---|
-| `Content-Type` | `application/zip` | El binario `.sqb` |
-| `Content-Disposition` | `attachment; filename="BlockSettings_USDJPY_M15_swing_reversion.sqb"` | Nombre del archivo |
-| `X-SQB-Sha256` | `bdac8e33bd35…` | SHA-256 del ZIP en hex |
-| `X-SQB-Sym` | `USDJPY` | Símbolo |
-| `X-SQB-Tf` | `M15` | Timeframe |
-| `X-SQB-Strategy` | `swing` | Modo de estrategia |
-| `X-SQB-Kit` | `reversion` o `all` | Kit aplicado |
-| `X-SQB-Asset-Type` | `forex_major` | Tipo de activo clasificado |
-| `X-SQB-Eff-Mult` | `1.8` | Multiplicador efectivo (`tfMult × strategyMult`) |
-| `X-SQB-Vol-Mult` | `1.0` | Multiplicador de volatilidad |
-| `X-SQB-Tf-Mult` | `1.0` | Multiplicador de timeframe |
-| `X-SQB-Patch-Count` | `17` | Cantidad de patches aplicados |
-| `X-SQB-Bytes` | `83586` | Tamaño del ZIP en bytes |
-
-**Ejemplo curl:**
+Response headers include `Content-Type: application/zip`, `Content-Disposition` with the generated filename, and metadata: `X-SQB-Sha256`, `X-SQB-Sym`, `X-SQB-Tf`, `X-SQB-Strategy`, `X-SQB-Kit`, `X-SQB-Asset-Type`, `X-SQB-Eff-Mult`, `X-SQB-Vol-Mult`, `X-SQB-Tf-Mult`, `X-SQB-Patch-Count` and `X-SQB-Bytes`.
 
 ```bash
 curl -X POST https://blocksettings.vercel.app/api/calibrate \
@@ -329,11 +244,7 @@ curl -X POST https://blocksettings.vercel.app/api/calibrate \
 
 ### `POST /api/calibrate/preview`
 
-Mismo input, devuelve JSON describiendo **qué cambiaría** la calibración
-sin construir el `.sqb`. Útil para que una IA audite los rangos antes de
-descargar, o para depurar sin generar el binario.
-
-**Ejemplo curl:**
+Same input, returns JSON describing what would change without building the `.sqb`: `meta` (symbol, timeframe, multipliers, asset type, recommended timeframes, base volatility), `ranges`, `patches` (calibrated vs default values, affected blocks) and `patchSummary` (total, per-indicator counts, changed/unchanged). Useful for auditing ranges before downloading.
 
 ```bash
 curl -X POST https://blocksettings.vercel.app/api/calibrate/preview \
@@ -341,67 +252,12 @@ curl -X POST https://blocksettings.vercel.app/api/calibrate/preview \
   -d '{"sym":"USDJPY","tf":"M15","strategy":"swing","kit":"reversion"}' | jq .meta
 ```
 
-**Respuesta (resumida):**
+### CLI tool
 
-```json
-{
-  "meta": {
-    "sym": "USDJPY",
-    "tf": "M15",
-    "tfMins": 15,
-    "strategy": "swing",
-    "strategyMult": 1.8,
-    "kit": ["reversion"],
-    "kitLabel": "Mean Reversion",
-    "assetType": "forex_major",
-    "assetTypeLabel": "Forex Major",
-    "recommendedTfs": ["H4","D1"],
-    "effMult": 1.8,
-    "volMult": 1.0,
-    "tfMult": 1.0,
-    "baseVol": 0.006,
-    "baseVolMult": 1.0,
-    "dailyVolUsed": 0
-  },
-  "ranges": { "cci": { "period": { "min": 14, "max": 50, "step": 1 }, ... }, ... },
-  "patches": [
-    {
-      "indKey": "cci",
-      "label": "CCI",
-      "param": "#Period#",
-      "paramLabel": "Período",
-      "blocks": ["CCIChangesDown", ...],
-      "calibrated": { "min": 14, "max": 50, "step": 1 },
-      "defaults":   { "Indicators.CCI": { "min": "8", "max": "28", "step": "1" }, ... },
-      "blocksChanged": ["Indicators.CCI", ...]
-    },
-    ...
-  ],
-  "patchSummary": {
-    "total": 17,
-    "byIndicator": { "cci": 2, "rsi": 1, "stoch": 3, ... },
-    "changed": 4,
-    "unchanged": 13
-  },
-  "hints": {
-    "nextStep": "No dailyVol provided — using BASE_VOL. Re-call with dailyVol from Yahoo Finance for accurate calibration.",
-    "curlExample": "curl -X POST ..."
-  }
-}
-```
+`tools/sqb.mjs` ships helpers exposed through npm scripts: `npm run sqb:info`, `sqb:unpack`, `sqb:pack`, `sqb:diff` and `sqb:validate`.
 
-### Tests de la API
+---
 
-```bash
-node tests/test_core_parity.mjs   # ~2100 assertions: dist generado ≡ fuentes ESM
-node tests/test_api_handlers.mjs  # pipeline compartida: parse + validate + build + SHA256
-```
+## License
 
-El primer test verifica que `data/dist/bsg-core.js` (el bundle que carga el
-browser) está al día (`tools/build-dist.mjs --check`) y produce los mismos
-rangos que las fuentes ESM que importan los handlers. Si pasa, browser y API
-calibran idéntico.
-
-> ⚠️ Si cambiás la lógica de calibración a propósito, regenerá el canonical
-> con `node tests/regression_patched_xml.mjs --update` y revisá el diff antes
-> de commitear (la regresión es el canario).
+[MIT](LICENSE)
