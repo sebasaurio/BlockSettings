@@ -18,8 +18,9 @@ import {
   parseDefaultParams,
   buildSqb,
   sha256Hex,
-} from '@core/bsg-core.mjs';
-import { loadTemplateSqb } from '@lib/template.mjs';
+  computeValidationRanges,
+} from '../../data/bsg-core.mjs';
+import { loadTemplateSqb } from './template.mjs';
 
 export async function runCalibration(input, { requestUrl }) {
   const tfMins = TF_OPTIONS.find(o => o.label === input.tf).mins;
@@ -68,7 +69,19 @@ export async function runCalibration(input, { requestUrl }) {
   const dirSuffix = input.direction && input.direction !== 'both' ? '_' + input.direction : '';
   const filename = `BlockSettings_${input.sym}_${input.tf}_${input.strategy}${kitSuffix}${dirSuffix}.sqb`;
 
-  return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename };
+  const validation = computeValidationRanges({
+    sym: input.sym,
+    tf: input.tf,
+    direction: input.direction,
+    strategy: input.strategy,
+    kit: input.kit,
+    objective: input.objective,
+    anchorDate: input.anchorDate,
+    useParquetRange: input.useParquetRange !== false,
+    dataSpan: input.dataSpan,
+  });
+
+  return { tfMins, strategyMult, assetType, ranges, patches, xmlText, patchedXml, defaults, patchSummary, filename, validation };
 }
 
 // Empaqueta el .sqb final y calcula su SHA-256.

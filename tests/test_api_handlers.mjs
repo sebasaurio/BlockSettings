@@ -16,7 +16,7 @@ const REPO_ROOT = resolve(__dirname, '..');
 
 import * as core from '../data/bsg-core.mjs';
 import * as lib  from './lib_bsg.mjs';
-import { runCalibration, assembleSqb } from '../api/lib/pipeline.mjs';
+import { runCalibration, assembleSqb } from '../src/lib/pipeline.mjs';
 
 // ── Mock fetch so loadTemplateSqb() resolves from disk in Node ────────────
 const templateBytes = new Uint8Array(readFileSync(resolve(REPO_ROOT, 'BlockSettings.zip')));
@@ -37,6 +37,11 @@ globalThis.fetch = async (url, init) => {
   assert.strictEqual(input.sym, 'USDJPY');
   assert.strictEqual(input.kit.length, 1);
   assert.strictEqual(input.dailyVol, 0.008);
+}
+{
+  const input = core.parseCalibrateInput({ sym:'NAS100', tf:'H1', strategy:'day', objective:'institutional', anchorDate:'2026.01.01' });
+  assert.strictEqual(input.objective, 'institutional');
+  assert.strictEqual(input.anchorDate, '2026.01.01');
 }
 console.log('  ✓ parse + validate (valid input)');
 
@@ -156,6 +161,9 @@ console.log('  ✓ output .sqb opens cleanly and embedded config.xml matches exp
   assert.ok(preview.patches.every(p => p.calibrated && p.calibrated.min != null), 'every patch must have calibrated range');
   assert.ok(preview.patches.every(p => Object.keys(p.defaults).length > 0), 'every patch should have at least one block default');
   assert.ok(cal.patchSummary.total === cal.patches.length, 'patchSummary.total must equal patches length');
+  assert.ok(cal.validation, 'cal.validation must be present');
+  assert.equal(cal.validation.strategyType, 'reversion', 'validation must reflect reversion kit');
+  assert.ok(cal.validation.sqxSetupXml.endsWith('</Setup>'), 'sqxSetupXml must close properly with </Setup>');
   console.log(`  ✓ preview shape: ${preview.patches.length} patches for swing reversion`);
 }
 

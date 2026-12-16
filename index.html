@@ -811,8 +811,212 @@
           (1 ATR ≈ {{ sltpMeta ? fmtNum(sltpMeta.atrPips) : '—' }} {{ sltpMeta ? sltpMeta.unit : '' }}).
           El perfil ⭐ Recomendado usa ATR 14–21 con R:R ≈ 2.3. Este panel es solo de referencia: no modifica el .sqb descargado.
         </div>
-      </div>
       </template><!-- /sltp -->
+
+      <!-- 🔬 Validación IIS & OOS -->
+      <template v-else-if="resultsTab==='validation'">
+      <div class="bsg-card bsg-validation-card">
+        <div class="bsg-card-title" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <span>
+            🔬 Partición de Validación Cuantitativa (IIS &amp; OOS)
+            <span style="font-size:10px;color:var(--muted);font-weight:400;margin-left:6px">
+              · adaptativo según temporalidad, activo, dirección, filosofía y tipo de estrategia
+            </span>
+          </span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="bsg-rr-badge" style="background:var(--primary-light);color:var(--primary);border:1px solid var(--primary)">
+              Precision SQX: {{ validationData.metrics.recommendedPrecision }}
+            </span>
+            <span class="bsg-rr-badge" style="background:var(--surface2);border:1px solid var(--border)">
+              {{ validationData.symbol }} · {{ validationData.assetType.toUpperCase() }}
+            </span>
+            <span class="bsg-rr-badge" style="background:var(--surface2);border:1px solid var(--border)">
+              {{ validationData.timeframe }} ({{ validationData.metrics.barsPerDay }} b/d)
+            </span>
+            <span class="bsg-rr-badge" style="background:var(--surface2);border:1px solid var(--border)">
+              {{ validationData.direction.toUpperCase() }}
+            </span>
+            <span class="bsg-rr-badge" style="background:var(--surface2);border:1px solid var(--border)">
+              {{ validationData.strategyMode.toUpperCase() }}
+            </span>
+            <span v-if="validationData.strategyType" class="bsg-rr-badge" style="background:var(--primary-light);border:1px solid var(--primary)">
+              🎯 Kit: {{ validationData.strategyType.toUpperCase() }}
+            </span>
+          </div>
+        </div>
+
+        <!-- Selector de Fecha Ancla y Ajustes de Historial -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;background:var(--surface2);padding:8px 12px;border-radius:6px;border:1px solid var(--border)">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:11px;font-weight:700;color:var(--label)">📅 Fecha Ancla (Fin OOS):</span>
+            <input type="text" class="bsg-input" v-model="validationAnchorDate" :placeholder="validationData.fullHistory.dateTo" style="width:110px;padding:3px 6px;font-size:11px;font-family:monospace;text-align:center" title="Fecha final del periodo de backtest (SQX format YYYY.MM.DD)" />
+            <button class="bsg-preset-btn" style="padding:2px 8px;font-size:10px" @click="setValidationAnchorParquet" title="Fijar a la fecha final disponible del dataset Parquet">
+              Fin Parquet ({{ validationData.fullHistory.dateTo }})
+            </button>
+            <button class="bsg-preset-btn" style="padding:2px 8px;font-size:10px" @click="setValidationAnchorToday" title="Fijar a la fecha actual">
+              Hoy
+            </button>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer;margin-left:6px;user-select:none;color:var(--label)">
+              <input type="checkbox" v-model="validationUseParquet" style="cursor:pointer" />
+              <span>Usar 100% Parquet</span>
+            </label>
+            <span v-if="validationData.dataSource && validationData.dataSource.isFullRange" class="bsg-rr-badge" style="background:var(--primary-light);color:var(--primary);border:1px solid var(--primary);font-size:10px" :title="'Dataset activo: ' + (validationData.dataSource.file || validationData.dataSource.type)">
+              ⚡ Parquet: {{ validationData.fullHistory.dateFrom }} → {{ validationData.fullHistory.dateTo }}
+            </span>
+          </div>
+          <div style="font-size:11px;color:var(--muted)">
+            <span>Historial Total: <strong>{{ validationData.fullHistory.totalMonths }} meses</strong> (~{{ (validationData.fullHistory.totalMonths / 12).toFixed(1) }} años)</span>
+          </div>
+        </div>
+
+        <!-- Selector de Objetivo Cuantitativo -->
+        <div style="margin-bottom:14px">
+          <div style="font-size:11px;font-weight:700;color:var(--label);margin-bottom:6px">🎯 Objetivo / Filosofía de la Estrategia:</div>
+          <div class="bsg-sltp-profiles" style="gap:6px">
+            <button v-for="(obj, key) in OBJECTIVE_VALIDATION_SPECS" :key="key"
+              class="bsg-toggle-btn bsg-profile-chip"
+              :class="{ active: validationObjective === key }"
+              @click="validationObjective = key"
+              :title="obj.rationale">
+              <span aria-hidden="true">{{ obj.icon }}</span> {{ obj.label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Visualizador Gráfico de Partición (Timeline Dual) -->
+        <div class="bsg-partition-timeline">
+          <div class="bsg-partition-bar">
+            <div class="bsg-partition-segment bsg-seg-iis" :style="{ width: validationData.iis.pct + '%' }"
+              :title="'In-Sample Validation (IIS): ' + validationData.iis.months + ' meses (' + validationData.iis.pct + '%)'">
+              <span class="bsg-seg-label">IIS / ISV · {{ validationData.iis.pct }}% ({{ validationData.iis.months }}m)</span>
+            </div>
+            <div class="bsg-partition-segment bsg-seg-oos" :style="{ width: validationData.oos.pct + '%' }"
+              :title="'Pure Out-of-Sample (OOS): ' + validationData.oos.months + ' meses (' + validationData.oos.pct + '%)'">
+              <span class="bsg-seg-label">OOS Puro · {{ validationData.oos.pct }}% ({{ validationData.oos.months }}m)</span>
+            </div>
+          </div>
+          <div class="bsg-partition-dates">
+            <span><strong>{{ validationData.fullHistory.dateFrom }}</strong> (Inicio IS)</span>
+            <span class="bsg-partition-cut" title="Corte exacto: IIS termina 1 día antes del OOS (invariante SQX)">
+              ✂ {{ validationData.iis.dateTo }} | {{ validationData.oos.dateFrom }}
+            </span>
+            <span><strong>{{ validationData.fullHistory.dateTo }}</strong> (Fin OOS)</span>
+          </div>
+        </div>
+
+        <!-- Tarjetas de Detalle IIS y OOS -->
+        <div class="bsg-validation-grid">
+          <div class="bsg-val-box bsg-box-iis">
+            <div class="bsg-val-box-header">
+              <span class="bsg-val-badge bsg-badge-iis">IIS / ISV</span>
+              <strong>In-Sample Validation</strong>
+            </div>
+            <div class="bsg-val-row">
+              <span>Periodo Fechas:</span>
+              <code>{{ validationData.iis.dateFrom }}</code> → <code>{{ validationData.iis.dateTo }}</code>
+            </div>
+            <div class="bsg-val-row">
+              <span>Duración:</span>
+              <strong>{{ validationData.iis.months }} meses</strong> ({{ validationData.iis.days }} días)
+            </div>
+            <div class="bsg-val-row">
+              <span>Proporción:</span>
+              <strong>{{ validationData.iis.pct }}% del historial</strong>
+            </div>
+            <div class="bsg-val-row">
+              <span>Evo Genetic Ratio:</span>
+              <strong>{{ validationData.iis.evoInSampleRatio }}%</strong> <span class="bsg-muted-sub">(&lt;EvoInSamplePeriod ratio="{{ validationData.iis.evoInSampleRatio }}" /&gt;)</span>
+            </div>
+            <p class="bsg-val-desc">{{ validationData.iis.description }}</p>
+          </div>
+
+          <div class="bsg-val-box bsg-box-oos">
+            <div class="bsg-val-box-header">
+              <span class="bsg-val-badge bsg-badge-oos">OOS Puro</span>
+              <strong>Out-of-Sample Testing</strong>
+            </div>
+            <div class="bsg-val-row">
+              <span>Periodo Fechas:</span>
+              <code>{{ validationData.oos.dateFrom }}</code> → <code>{{ validationData.oos.dateTo }}</code>
+            </div>
+            <div class="bsg-val-row">
+              <span>Duración:</span>
+              <strong>{{ validationData.oos.months }} meses</strong> ({{ validationData.oos.days }} días)
+            </div>
+            <div class="bsg-val-row">
+              <span>Proporción:</span>
+              <strong>{{ validationData.oos.pct }}% del historial</strong>
+            </div>
+            <div class="bsg-val-row">
+              <span>Horizonte Decaimiento:</span>
+              <strong>~{{ validationData.metrics.decayHorizonMonths }} meses</strong> <span class="bsg-muted-sub">(vida media de la ventaja)</span>
+            </div>
+            <p class="bsg-val-desc">{{ validationData.oos.description }}</p>
+          </div>
+        </div>
+
+        <!-- Métricas y Parámetros Recomendados SQX -->
+        <div class="bsg-val-metrics-row">
+          <div class="bsg-val-metric-pill">
+            <span class="bsg-muted-sub">Barras Estimadas:</span>
+            <strong>~{{ validationData.metrics.estimatedBars.toLocaleString() }}</strong>
+          </div>
+          <div class="bsg-val-metric-pill">
+            <span class="bsg-muted-sub">Densidad / Día:</span>
+            <strong>{{ validationData.metrics.barsPerDay }} barras</strong>
+          </div>
+          <div class="bsg-val-metric-pill">
+            <span class="bsg-muted-sub">Trades Mín. Recomendados:</span>
+            <strong>≥ {{ validationData.metrics.minTradesRecommended }}</strong>
+          </div>
+          <div class="bsg-val-metric-pill">
+            <span class="bsg-muted-sub">Estagnación Máx:</span>
+            <strong>{{ validationData.metrics.stagnationMaxDays }} días</strong>
+          </div>
+          <div class="bsg-val-metric-pill">
+            <span class="bsg-muted-sub">Walk-Forward Matrix:</span>
+            <strong>{{ validationData.metrics.wfmRuns }} runs ({{ validationData.metrics.wfmOosPct }}% OOS)</strong>
+          </div>
+        </div>
+
+        <!-- Racionalidad Cuantitativa Profunda -->
+        <div class="bsg-val-rationales">
+          <div style="font-weight:700;font-size:12px;margin-bottom:6px;color:var(--label)">
+            💡 Justificación Cuantitativa de la Partición (Edge Analysis):
+          </div>
+          <ul style="padding-left:18px;line-height:1.55;font-size:12px;color:var(--text)">
+            <li v-for="(r, idx) in validationData.rationales" :key="idx" style="margin-bottom:4px">
+              {{ r }}
+            </li>
+          </ul>
+        </div>
+
+        <!-- XML SQX Snippet y Copia -->
+        <div style="margin-top:16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:11px;font-weight:700;color:var(--label)">📋 Snippet XML StrategyQuant X:</span>
+              <button class="bsg-toggle-btn" :class="{ active: validationXmlMode === 'oos' }" @click="validationXmlMode = 'oos'" style="padding:2px 8px;font-size:10px" title="Ver nodo <OutOfSample> con partición ISV / OOS">
+                &lt;OutOfSample&gt;
+              </button>
+              <button class="bsg-toggle-btn" :class="{ active: validationXmlMode === 'setup' }" @click="validationXmlMode = 'setup'" style="padding:2px 8px;font-size:10px" title="Ver nodo <Setup> con rango completo y precisión recomendada">
+                &lt;Setup&gt; (Backtest)
+              </button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span v-if="validationCopyStatus" style="font-size:11px;color:var(--success);font-weight:600">
+                {{ validationCopyStatus }}
+              </span>
+              <button class="bsg-preset-btn" @click="copyValidationSqxXml" :title="'Copiar ' + (validationXmlMode === 'setup' ? '<Setup>' : '<OutOfSample>') + ' al portapapeles'">
+                📋 Copiar XML SQX
+              </button>
+            </div>
+          </div>
+          <pre class="bsg-xml-preview" style="max-height:120px;font-size:11px;padding:10px;background:var(--surface2);border-radius:6px;border:1px solid var(--border)"><code>{{ validationXmlMode === 'setup' ? validationData.sqxSetupXml : validationData.sqxXml }}</code></pre>
+        </div>
+
+      </div>
+      </template><!-- /validation -->
 
       <!-- XML -->
       <template v-else-if="resultsTab==='xml'">
@@ -1339,6 +1543,8 @@ const {
   escRe, cssAttrEscape, applyPatchesToXml, applyPatchesToXmlRegex,
   validatePatchedDoc, validatePatchedString, parseDefaultParams,
   extractZipEntry, buildZip,
+  computeValidationRanges, TIMEFRAME_VALIDATION_SPECS, OBJECTIVE_VALIDATION_SPECS, STRATEGY_TYPE_VALIDATION_SPECS, buildOutOfSampleXml,
+  PARQUET_CATALOG,
 } = BSG_CORE;
 
 if (typeof computeRanges !== 'function') {
@@ -3269,6 +3475,7 @@ function bsgInit() {
         const tabs = [{ key: 'resumen', label: '📋 Resumen' }];
         if (ready) {
           tabs.push({ key: 'sltp', label: '🎯 SL/TP' });
+          tabs.push({ key: 'validation', label: '🔬 Validación (IIS/OOS)' });
           tabs.push({ key: 'xml', label: '🔍 XML' });
         }
         tabs.push({ key: 'historial', label: '📜 Historial' });
@@ -3554,6 +3761,78 @@ function bsgInit() {
         ui.toast('XML descargado', 'success', '🔍 Preview');
       }
 
+      // ── Partición de Validación Cuantitativa IIS & OOS ───────────────
+      const validationObjective = Vue.ref('prop_pass');
+      const validationAnchorDate = Vue.ref('');
+      const validationUseParquet = Vue.ref(true);
+      const validationXmlMode = Vue.ref('oos');
+      const validationCopyStatus = Vue.ref('');
+
+      function setValidationAnchorToday() {
+        const d = new Date();
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const day = String(d.getUTCDate()).padStart(2, '0');
+        validationAnchorDate.value = `${y}.${m}.${day}`;
+        validationUseParquet.value = false;
+      }
+
+      function setValidationAnchorParquet() {
+        if (validationData.value?.fullHistory?.dateTo) {
+          validationAnchorDate.value = validationData.value.fullHistory.dateTo;
+        } else {
+          const d = new Date();
+          const y = d.getUTCFullYear();
+          const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const day = String(d.getUTCDate()).padStart(2, '0');
+          validationAnchorDate.value = `${y}.${m}.${day}`;
+        }
+        validationUseParquet.value = true;
+      }
+
+      Vue.watch(validationUseParquet, (val) => {
+        if (val) {
+          validationAnchorDate.value = '';
+        }
+      });
+
+      Vue.watch(() => cfg.selectedSym.value?.sym, () => {
+        if (validationUseParquet.value) {
+          validationAnchorDate.value = '';
+        }
+      });
+
+      const validationData = Vue.computed(() => {
+        const sym = cfg.selectedSym.value?.sym || 'NAS100';
+        const tf = cfg.tfLabel.value || 'H1';
+        const direction = cal.direction.value || 'long';
+        const strategy = cal.strategyMode.value || 'day';
+        const objective = validationObjective.value || 'prop_pass';
+        const assetType = asset.assetInfo.value?.assetType || classifySym(sym);
+        const kit = cal.activeKit && cal.activeKit.value && cal.activeKit.value.length ? cal.activeKit.value : null;
+        return computeValidationRanges({
+          sym,
+          tf,
+          direction,
+          strategy,
+          kit,
+          objective,
+          anchorDate: validationAnchorDate.value,
+          assetType,
+          useParquetRange: validationUseParquet.value,
+        });
+      });
+
+      async function copyValidationSqxXml() {
+        if (!validationData.value) return;
+        const xml = validationXmlMode.value === 'setup' ? validationData.value.sqxSetupXml : validationData.value.sqxXml;
+        if (!xml) return;
+        const ok = await ui.copyToClipboard(xml);
+        validationCopyStatus.value = ok ? '¡Copiado!' : 'Error al copiar';
+        if (ok) ui.toast(`XML ${validationXmlMode.value === 'setup' ? '<Setup>' : '<OutOfSample>'} copiado`, 'success', '🔬 Validación');
+        setTimeout(() => { validationCopyStatus.value = ''; }, 2500);
+      }
+
       // F1.1: estado local del input custom + handler
       const customInput = Vue.ref('');
       const customBusy  = Vue.ref(false);
@@ -3728,6 +4007,11 @@ function bsgInit() {
         sltpPipOverride, exitAfterBarsSug, sl2beSug,
         sltpAnalyzeMode, sltpAnalysis, sltpAnalyzing, sltpAnalysisError,
         runSltpAnalysis,
+        // Validación IIS & OOS
+        validationObjective, validationAnchorDate, validationUseParquet, validationXmlMode,
+        setValidationAnchorToday, setValidationAnchorParquet,
+        validationData, copyValidationSqxXml, validationCopyStatus,
+        OBJECTIVE_VALIDATION_SPECS, STRATEGY_TYPE_VALIDATION_SPECS, PARQUET_CATALOG,
         // F5: Symbol Specifications → SQX
         sqxSpecDrag: sqspec.sqxSpecDrag, sqxSpecCleanSuffix: sqspec.sqxSpecCleanSuffix,
         sqxSpecConvertFx: sqspec.sqxSpecConvertFx,

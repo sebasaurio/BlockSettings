@@ -112,3 +112,20 @@ export { extractZipEntry, buildZip } from './zip.mjs';
 export { sha256Hex } from './crypto.mjs';
 export { parseCalibrateInput, validateCalibrateInput } from './input.mjs';
 export { buildSqb } from './sqb.mjs';
+
+export {
+  TIMEFRAME_VALIDATION_SPECS,
+  ASSET_ARCHETYPE_SPECS,
+  OBJECTIVE_VALIDATION_SPECS,
+  STRATEGY_MODE_VALIDATION_SPECS,
+  STRATEGY_TYPE_VALIDATION_SPECS,
+  PARQUET_CATALOG,
+  formatSqxDate,
+  parseSqxDate,
+  normalizeTimeframeKey,
+  getParquetDateSpanFromBuffer,
+  getParquetDateSpan,
+  findAvailableParquetDataSpan,
+  computeValidationRanges,
+  buildOutOfSampleXml,
+} from './validation.mjs';

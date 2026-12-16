@@ -43,7 +43,7 @@ export default {
 
   const {
     tfMins, strategyMult, assetType, ranges, patches,
-    xmlText, patchedXml, defaults, patchSummary,
+    xmlText, patchedXml, defaults, patchSummary, validation,
   } = await runCalibration(input, { requestUrl: req.url });
 
   // Enrich patches with default comparison so AI can audit in one shot
@@ -109,6 +109,7 @@ export default {
     ranges: flatRanges,
     patches: enrichedPatches,
     patchSummary,
+    validation,
     indicators: Object.fromEntries(
       Object.entries(INDICATORS).map(([k, v]) => [k, { label: v.label, kit: v.kit, blocks: v.blocks.length }])
     ),
